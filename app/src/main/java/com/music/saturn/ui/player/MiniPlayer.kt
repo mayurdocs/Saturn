@@ -88,7 +88,7 @@ fun MiniPlayer(
     val barBg = if (isDark) com.music.saturn.ui.theme.AppleDarkBar else com.music.saturn.ui.theme.AppleLightBar
     val dividerColor = if (isDark) com.music.saturn.ui.theme.AppleDarkDivider else com.music.saturn.ui.theme.AppleLightDivider
     val primaryInk = if (isDark) Color.White else Color.Black
-    val artBorder = if (isDark) Color.White.copy(alpha = 0.08f) else Color.Black.copy(alpha = 0.08f)
+    val artBorder = if (isDark) Color.White.copy(alpha = 0.10f) else Color.Black.copy(alpha = 0.10f)
     val smoothProgress by animateFloatAsState(
         targetValue = progress.coerceIn(0f, 1f),
         animationSpec = SaturnMotion.GentleFloat,
@@ -159,7 +159,7 @@ fun MiniPlayer(
                     artworkPx = CARD_ART_PX,
                     modifier = Modifier
                         .size(44.dp)
-                        .border(0.5.dp, artBorder, RoundedCornerShape(7.dp)),
+                        .border(0.6.dp, artBorder, RoundedCornerShape(7.dp)),
                 )
             }
 
@@ -176,8 +176,8 @@ fun MiniPlayer(
             ) { displayed ->
                 Text(
                     text = displayed.title,
-                    fontSize = 15.5.sp,
-                    fontWeight = FontWeight.Medium,
+                    fontSize = 15.sp,
+                    fontWeight = FontWeight.SemiBold,
                     letterSpacing = (-0.2).sp,
                     color = primaryInk,
                     maxLines = 1,

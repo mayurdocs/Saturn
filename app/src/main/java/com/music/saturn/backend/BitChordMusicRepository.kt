@@ -35,6 +35,9 @@ import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.withTimeout
 import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.sync.Mutex
@@ -42,6 +45,7 @@ import kotlinx.coroutines.sync.withLock
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
+import java.io.File
 import java.util.concurrent.ConcurrentHashMap
 
 /**
@@ -55,6 +59,7 @@ class BitChordMusicRepository(
     private val playlistStore: UserPlaylistStore? = null,
     private val subscribedArtistsStore: SubscribedArtistsStore? = null,
     private val brain: SaturnRecommendationBrain? = null,
+    private val cacheDir: File? = null,
 ) : MusicRepository {
 
     private val likedDao = database.likedSongsDao()
@@ -76,6 +81,10 @@ class BitChordMusicRepository(
     private val persistMutex = Mutex()
     private val json = Json { ignoreUnknownKeys = true; isLenient = true }
 
+    private val homeCacheFile: File? = cacheDir?.let { File(it, "saturn_home_feed_cache.json") }
+    private val _cachedHomeFeed = MutableStateFlow<HomeFeed?>(null)
+    val cachedHomeFeedFlow: StateFlow<HomeFeed?> = _cachedHomeFeed.asStateFlow()
+
     @Volatile
     private var homeCache: HomeFeed? = null
 
@@ -94,6 +103,167 @@ class BitChordMusicRepository(
         runCatching { cachedDao.getAll() }.getOrNull()?.forEach { entity ->
             songCache[entity.id] = BitChordMappers.fromCachedEntity(entity)
         }
+        // Load last good HomeFeed snapshot from disk so cold start paints real content instantly!
+        if (homeCache == null) {
+            loadHomeFeedSnapshot()?.let { snapshot ->
+                rememberSongsInMemory(snapshot.heroSongs + snapshot.quickPicks)
+                homeCache = snapshot
+                moodCache["all"] = snapshot
+                _cachedHomeFeed.value = snapshot
+            }
+        }
+    }
+
+    private fun rememberSongsInMemory(songs: List<Song>) {
+        songs.forEach { songCache[it.id] = it }
+    }
+
+    @Serializable
+    private data class CachedHomeSnapshot(
+        val heroSongs: List<CachedSongDto> = emptyList(),
+        val quickPicks: List<CachedSongDto> = emptyList(),
+        val playlists: List<CachedPlaylistDto> = emptyList(),
+        val albums: List<CachedAlbumDto> = emptyList(),
+        val artists: List<CachedArtistDto> = emptyList(),
+    )
+
+    @Serializable
+    private data class CachedSongDto(
+        val id: String,
+        val title: String,
+        val artistId: String,
+        val artistName: String,
+        val albumId: String,
+        val albumTitle: String,
+        val durationSeconds: Int,
+        val year: Int = 0,
+        val genre: String = "",
+        val videoId: String? = null,
+        val artworkUrl: String? = null,
+    )
+
+    @Serializable
+    private data class CachedPlaylistDto(
+        val id: String,
+        val title: String,
+        val description: String = "",
+        val curator: String = "",
+        val artworkUrl: String? = null,
+        val trackCount: Int = 0,
+    )
+
+    @Serializable
+    private data class CachedAlbumDto(
+        val id: String,
+        val title: String,
+        val artistId: String = "",
+        val artistName: String = "",
+        val year: Int = 0,
+        val artworkUrl: String? = null,
+        val description: String = "",
+    )
+
+    @Serializable
+    private data class CachedArtistDto(
+        val id: String,
+        val name: String,
+        val genre: String = "",
+        val tagline: String = "",
+        val artworkUrl: String? = null,
+    )
+
+    private fun saveHomeFeedSnapshot(feed: HomeFeed) {
+        val file = homeCacheFile ?: return
+        runCatching {
+            val dto = CachedHomeSnapshot(
+                heroSongs = feed.heroSongs.take(20).map { s ->
+                    CachedSongDto(
+                        id = s.id, title = s.title, artistId = s.artistId, artistName = s.artistName,
+                        albumId = s.albumId, albumTitle = s.albumTitle, durationSeconds = s.durationSeconds,
+                        year = s.year, genre = s.genre, videoId = s.videoId, artworkUrl = s.artworkUrl,
+                    )
+                },
+                quickPicks = feed.quickPicks.take(25).map { s ->
+                    CachedSongDto(
+                        id = s.id, title = s.title, artistId = s.artistId, artistName = s.artistName,
+                        albumId = s.albumId, albumTitle = s.albumTitle, durationSeconds = s.durationSeconds,
+                        year = s.year, genre = s.genre, videoId = s.videoId, artworkUrl = s.artworkUrl,
+                    )
+                },
+                playlists = feed.playlists.take(12).map { p ->
+                    CachedPlaylistDto(
+                        id = p.id, title = p.title, description = p.description,
+                        curator = p.curator, artworkUrl = p.artworkUrl, trackCount = p.trackCount,
+                    )
+                },
+                albums = feed.albums.take(12).map { a ->
+                    CachedAlbumDto(
+                        id = a.id, title = a.title, artistId = a.artistId, artistName = a.artistName,
+                        year = a.year, artworkUrl = a.artworkUrl, description = a.description,
+                    )
+                },
+                artists = feed.artists.take(12).map { ar ->
+                    CachedArtistDto(
+                        id = ar.id, name = ar.name, genre = ar.genre,
+                        tagline = ar.tagline, artworkUrl = ar.artworkUrl,
+                    )
+                },
+            )
+            val tmp = File(file.parentFile, "${file.name}.tmp")
+            tmp.writeText(json.encodeToString(dto))
+            tmp.renameTo(file)
+        }
+    }
+
+    private fun loadHomeFeedSnapshot(): HomeFeed? {
+        val file = homeCacheFile ?: return null
+        if (!file.exists()) return null
+        return runCatching {
+            val dto = json.decodeFromString<CachedHomeSnapshot>(file.readText())
+            if (dto.heroSongs.isEmpty() && dto.quickPicks.isEmpty()) return null
+            HomeFeed(
+                heroSongs = dto.heroSongs.map { s ->
+                    Song(
+                        id = s.id, title = s.title, artistId = s.artistId, artistName = s.artistName,
+                        albumId = s.albumId, albumTitle = s.albumTitle,
+                        artworkRes = BitChordMappers.FALLBACK_ART, durationSeconds = s.durationSeconds,
+                        trackNumber = 1, year = s.year, genre = s.genre,
+                        videoId = s.videoId, artworkUrl = s.artworkUrl,
+                    )
+                },
+                quickPicks = dto.quickPicks.map { s ->
+                    Song(
+                        id = s.id, title = s.title, artistId = s.artistId, artistName = s.artistName,
+                        albumId = s.albumId, albumTitle = s.albumTitle,
+                        artworkRes = BitChordMappers.FALLBACK_ART, durationSeconds = s.durationSeconds,
+                        trackNumber = 1, year = s.year, genre = s.genre,
+                        videoId = s.videoId, artworkUrl = s.artworkUrl,
+                    )
+                },
+                playlists = dto.playlists.map { p ->
+                    Playlist(
+                        id = p.id, title = p.title, description = p.description,
+                        artworkRes = BitChordMappers.FALLBACK_ART, songIds = emptyList(),
+                        curator = p.curator, artworkUrl = p.artworkUrl, trackCount = p.trackCount,
+                    )
+                },
+                albums = dto.albums.map { a ->
+                    Album(
+                        id = a.id, title = a.title, artistId = a.artistId, artistName = a.artistName,
+                        artworkRes = BitChordMappers.FALLBACK_ART, year = a.year, genre = "",
+                        songIds = emptyList(), description = a.description, artworkUrl = a.artworkUrl,
+                    )
+                },
+                artists = dto.artists.map { ar ->
+                    Artist(
+                        id = ar.id, name = ar.name,
+                        artworkRes = BitChordMappers.FALLBACK_ART,
+                        genre = ar.genre, tagline = ar.tagline,
+                        songIds = emptyList(), artworkUrl = ar.artworkUrl,
+                    )
+                },
+            )
+        }.getOrNull()
     }
 
     // ---------------------------------------------------------------- local flows
@@ -264,6 +434,8 @@ class BitChordMusicRepository(
             homeTasteSignature = sig
             homeCache = feed
             moodCache["all"] = feed
+            _cachedHomeFeed.value = feed
+            saveHomeFeedSnapshot(feed)
             feed
         }
     }

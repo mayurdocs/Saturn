@@ -278,6 +278,7 @@ fun ReplayScreen(
                                             fontSize = 28.sp,
                                             fontWeight = FontWeight.Bold,
                                             letterSpacing = (-0.8).sp,
+                                            style = androidx.compose.ui.text.TextStyle(fontFeatureSettings = "tnum"),
                                             color = ink,
                                         )
                                         Text(

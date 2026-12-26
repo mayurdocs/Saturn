@@ -878,8 +878,9 @@ private fun YtNowPlayingContent(
                     !song.albumId.startsWith("ytart:")
                 Text(
                     text = song.title,
-                    fontSize = 23.sp,
-                    lineHeight = 28.sp,
+                    fontSize = 22.5.sp,
+                    lineHeight = 27.sp,
+                    letterSpacing = (-0.3).sp,
                     fontWeight = FontWeight.Bold,
                     color = Color.White,
                     maxLines = 1,
@@ -983,20 +984,24 @@ private fun YtNowPlayingContent(
                 value = progress,
                 onSeekFraction = { fraction -> onSeek((fraction * durationSeconds * 1000L).toLong()) },
             )
-            Spacer(Modifier.height(2.dp))
+            Spacer(Modifier.height(4.dp))
             Row(modifier = Modifier.fillMaxWidth()) {
                 Text(
                     text = formatDuration(elapsedSeconds),
                     fontSize = 11.5.sp,
                     fontWeight = FontWeight.Medium,
-                    color = Color.White.copy(alpha = 0.56f),
+                    letterSpacing = 0.2.sp,
+                    style = androidx.compose.ui.text.TextStyle(fontFeatureSettings = "tnum"),
+                    color = Color.White.copy(alpha = 0.72f),
                 )
                 Spacer(Modifier.weight(1f))
                 Text(
                     text = formatRemaining(durationSeconds - elapsedSeconds),
                     fontSize = 11.5.sp,
                     fontWeight = FontWeight.Medium,
-                    color = Color.White.copy(alpha = 0.56f),
+                    letterSpacing = 0.2.sp,
+                    style = androidx.compose.ui.text.TextStyle(fontFeatureSettings = "tnum"),
+                    color = Color.White.copy(alpha = 0.72f),
                 )
             }
         }

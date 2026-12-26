@@ -77,6 +77,18 @@ class HomeViewModel(
     private var moodJob: kotlinx.coroutines.Job? = null
 
     init {
+        // Instantly paint last persisted HomeFeed snapshot before hitting the network!
+        val bcRepo = repository as? BitChordMusicRepository
+        if (bcRepo != null) {
+            viewModelScope.launch {
+                bcRepo.cachedHomeFeedFlow.collect { cached ->
+                    if (cached != null && feed.value == null && mood.value == "All") {
+                        feed.value = cached
+                        loading.value = false
+                    }
+                }
+            }
+        }
         load(forceRefresh = false)
         // Automatically refresh Home recommendations when the user's listening or likes change.
         viewModelScope.launch {

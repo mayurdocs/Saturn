@@ -16,6 +16,7 @@ import com.music.saturn.domain.repository.MusicRepository
 import com.music.saturn.player.PlaybackEngine
 import com.music.saturn.settings.DataStoreSettingsRepository
 import com.music.saturn.settings.SettingsRepository
+import com.music.saturn.updates.AppUpdateManager
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -47,11 +48,13 @@ class AppContainer(context: Context) {
         playlistStore = userPlaylistStore,
         subscribedArtistsStore = subscribedArtistsStore,
         brain = recommendationBrain,
+        cacheDir = appContext.filesDir,
     )
     val musicRepository: MusicRepository = repositoryImpl
     val settingsRepository: SettingsRepository = DataStoreSettingsRepository(appContext)
 
     val audioCache = BitChordAudioCache(appContext)
+    val updateManager = AppUpdateManager(appContext)
 
     val playbackEngine: PlaybackEngine = BitChordMedia3Engine(
         context = appContext,
@@ -65,6 +68,10 @@ class AppContainer(context: Context) {
         applicationScope.launch {
             repositoryImpl.warmUp()
         }
+        // Pre-warm SimpleCache off the main thread so cold launch renders Frame 1 immediately.
+        audioCache.warmCacheAsync()
+        // Non-blocking, rate-limited background update check (once every 6 hours).
+        updateManager.checkIfDue()
     }
 
     fun totalCacheSizeBytes(): Long {

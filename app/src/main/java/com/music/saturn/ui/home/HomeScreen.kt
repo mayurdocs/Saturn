@@ -204,7 +204,7 @@ fun HomeScreen(
                             songs = state.recentlyPlayed,
                             onSongClick = { song -> onSongClick(song, state.recentlyPlayed) },
                             onSeeAll = onOpenLibrary,
-                            modifier = Modifier.padding(top = 30.dp),
+                            modifier = Modifier.padding(top = 28.dp),
                         )
                     }
                 }
@@ -221,7 +221,7 @@ fun HomeScreen(
                             onStartMix = onStartMix,
                             onPlayAll = { onSongClick(state.quickPicks.first(), state.quickPicks) },
                             onToggleLike = onToggleLike,
-                            modifier = Modifier.padding(top = 30.dp),
+                            modifier = Modifier.padding(top = 28.dp),
                         )
                     }
                 }
@@ -236,7 +236,7 @@ fun HomeScreen(
                             onSongClick = { item ->
                                 onSongClick(item.song, state.continueListening.map { it.song })
                             },
-                            modifier = Modifier.padding(top = 30.dp),
+                            modifier = Modifier.padding(top = 28.dp),
                         )
                     }
                 }
@@ -250,7 +250,7 @@ fun HomeScreen(
                             title = "Made for You",
                             mixes = state.madeForYou,
                             onOpenMix = { mix -> onOpenCollection("mix", mix.id) },
-                            modifier = Modifier.padding(top = 30.dp),
+                            modifier = Modifier.padding(top = 28.dp),
                         )
                     }
                 }
@@ -457,7 +457,7 @@ private fun AppleColourfulTopPickCard(
 
     Column(
         modifier = Modifier
-            .width(248.dp)
+            .width(256.dp)
             .pressScale(interaction, 0.96f)
             .songClickable(
                 song = song,
@@ -468,8 +468,9 @@ private fun AppleColourfulTopPickCard(
     ) {
         Text(
             text = eyebrow,
-            fontSize = 13.5.sp,
-            fontWeight = FontWeight.Normal,
+            fontSize = 13.sp,
+            fontWeight = FontWeight.Medium,
+            letterSpacing = 0.1.sp,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
             maxLines = 1,
             overflow = TextOverflow.Ellipsis,
@@ -478,7 +479,7 @@ private fun AppleColourfulTopPickCard(
         Box(
             modifier = Modifier
                 .fillMaxWidth()
-                .height(316.dp)
+                .height(322.dp)
                 .shadow(
                     elevation = if (isDark) 12.dp else 10.dp,
                     shape = cardShape,
@@ -498,7 +499,7 @@ private fun AppleColourfulTopPickCard(
                 contentScale = ContentScale.Crop,
                 modifier = Modifier
                     .fillMaxWidth()
-                    .height(242.dp),
+                    .height(246.dp),
             )
             // Seamless vertical colour wash bridging the artwork right into the solid vibrant footer.
             Box(
@@ -508,7 +509,7 @@ private fun AppleColourfulTopPickCard(
                         Brush.verticalGradient(
                             0.00f to Color.Transparent,
                             0.50f to Color.Transparent,
-                            0.74f to cardColor.copy(alpha = 0.94f),
+                            0.73f to cardColor.copy(alpha = 0.95f),
                             1.00f to cardColor,
                         )
                     ),
@@ -523,9 +524,9 @@ private fun AppleColourfulTopPickCard(
             ) {
                 Text(
                     text = song.title,
-                    fontSize = 15.5.sp,
+                    fontSize = 15.sp,
                     fontWeight = FontWeight.Bold,
-                    letterSpacing = (-0.2).sp,
+                    letterSpacing = (-0.25).sp,
                     color = Color.White,
                     textAlign = TextAlign.Center,
                     maxLines = 1,
@@ -542,9 +543,9 @@ private fun AppleColourfulTopPickCard(
                 }
                 Text(
                     text = desc,
-                    fontSize = 12.5.sp,
-                    lineHeight = 16.sp,
-                    color = Color.White.copy(alpha = 0.86f),
+                    fontSize = 12.sp,
+                    lineHeight = 15.5.sp,
+                    color = Color.White.copy(alpha = 0.88f),
                     textAlign = TextAlign.Center,
                     maxLines = 2,
                     overflow = TextOverflow.Ellipsis,

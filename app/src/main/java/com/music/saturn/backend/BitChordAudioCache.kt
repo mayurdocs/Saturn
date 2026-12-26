@@ -46,8 +46,15 @@ class BitChordAudioCache(
     private val cacheDir = File(appContext.noBackupFilesDir, "bitchord_audio_cache").apply {
         if (!exists()) mkdirs()
     }
-    private val databaseProvider = StandaloneDatabaseProvider(appContext)
-    val cache: SimpleCache = SimpleCache(cacheDir, evictor, databaseProvider)
+    private val databaseProvider by lazy { StandaloneDatabaseProvider(appContext) }
+    val cache: SimpleCache by lazy { SimpleCache(cacheDir, evictor, databaseProvider) }
+
+    /** Pre-warms SimpleCache off the main thread during app startup so cold launch stays instant. */
+    fun warmCacheAsync() {
+        scope.launch {
+            runCatching { cache.cacheSpace }
+        }
+    }
 
     private val sharedHttpFactory = OkHttpDataSource.Factory(Http.client)
     private val audioDataSourceFactory: CacheDataSource.Factory by lazy { buildAudioFactory() }

@@ -6,7 +6,7 @@
     <img src="https://img.shields.io/badge/Platform-Android%208.0%2B-black?style=flat-square&logo=android" alt="Platform" />
     <img src="https://img.shields.io/badge/UI-Jetpack%20Compose-1c1c1e?style=flat-square&logo=jetpackcompose" alt="Jetpack Compose" />
     <img src="https://img.shields.io/badge/Audio-Media3%20%2F%20ExoPlayer-1c1c1e?style=flat-square" alt="Media3" />
-    <img src="https://img.shields.io/badge/Status-Active%20Beta-007aff?style=flat-square" alt="Status: Beta" />
+    <img src="https://img.shields.io/badge/Version-v1.0.0-007aff?style=flat-square" alt="Version 1.0.0" />
   </p>
 </div>
 
@@ -16,8 +16,8 @@
 
 Saturn is an Android music streaming app built with Kotlin, Jetpack Compose, and Media3/ExoPlayer. It pairs a minimal, Apple Music–inspired dark/light interface with fast adaptive streaming, ranged disk caching, zero-restart crossfade, headphone-focused spatial audio processing, synced lyrics, playlists, listening analytics, and optional YouTube Music sign-in.
 
-> **Project Status:** **Active Development / Beta**  
-> Features, performance tuning, and API integrations are actively evolving. Expect occasional rough edges while stability and polish continue to improve.
+> **Current Release:** **v1.0.0** (`versionCode 1`) · **Application ID:** `com.music.saturn`  
+> Official stable Android release with built-in GitHub Releases update checking and SHA-256 verification.
 
 ---
 
@@ -42,7 +42,8 @@ Captured directly from Saturn running on Android and presented in iPhone 17 Pro�
 - **Fast adaptive streaming** with Opus/AAC selection, in-flight request deduplication, 15-minute stream URL caching, and adaptive fallback resolution.
 - **Chunked disk caching & deep buffering** (`1 MB` ranged chunks, configurable LRU cache limit of `250 MB / 500 MB / 1 GB / 2 GB`, retry backoff on transient chunk drops, and up to `8 MB` lookahead buffer).
 - **Gapless preloading & dual-deck Crossfade** (`Off / 2s / 4s / 6s / 8s / 10s`) with equal-power sine/cosine volume automation, synced artwork crossfade, and zero-restart deck swapping (including smooth crossfade on manual **Next** taps).
-- **Headphone Spatial Audio (Beta)** — single ON/OFF toggle in Settings powered by a live PCM binaural DSP processor (`BinauralSpatialDsp` + `SpatialAudioProcessor`) with Android Spatializer compatibility checks and clean bypass when OFF.
+- **Headphone Spatial Audio** — single ON/OFF toggle in Settings powered by a live PCM binaural DSP processor (`BinauralSpatialDsp` + `SpatialAudioProcessor`) with Android Spatializer compatibility checks and clean bypass when OFF.
+- **In-App Updates (`Settings > About > Updates`)** — automatically checks `mayurdocs/Saturn` GitHub Releases (rate-limited and non-blocking), downloads compatible APKs with live progress, verifies published SHA-256 checksums and package ID, and opens Android's official package installer for user approval.
 - **Playback controls:** variable speed (`0.75× / 1× / 1.25× / 1.5×`), sleep timer, volume normalization (`LoudnessEnhancer`), shuffle, repeat modes, and optional music video mode.
 
 ### Interface & Experience
@@ -137,13 +138,21 @@ app/src/main/java/com/music/
    .\gradlew.bat :app:installDebug
    ```
 
-> **Note:** `local.properties` is intentionally excluded via `.gitignore`. Android Studio generates it automatically, or create it locally with your `sdk.dir` path.
+> **Note:** `local.properties` and `keystore.properties` are intentionally excluded via `.gitignore`. Copy `keystore.properties.example` to `keystore.properties` (or set `SATURN_KEYSTORE_*` environment variables) to produce signed release builds.
+
+### Signed Release Packaging & Checksums
+Use the included PowerShell script to test, build, and generate SHA-256 checksums under `release-assets/`:
+```powershell
+.\scripts\prepare-release.ps1 -Version 1.0.0
+```
+**Important:** Back up your release keystore safely outside the repository and keep the same signing key for all future releases so in-app updates upgrade in place. See [CHANGELOG.md](CHANGELOG.md) and [RELEASE_NOTES_v1.0.0.md](RELEASE_NOTES_v1.0.0.md) for v1.0.0 details.
 
 ---
 
 ## Planned Features & Roadmap
 
-- [ ] Official signed release builds and reproducible CI workflow
+- [x] Official release signing configuration and packaging workflow (`scripts/prepare-release.ps1`, `.github/workflows/android-release.yml`)
+- [x] In-app GitHub Releases updater with SHA-256 verification (`Settings > About > Updates`)
 - [x] Real device screenshots and branding assets in `docs/`
 - [ ] Offline downloads manager for playlists and albums
 - [ ] Enhanced playlist import/export and richer library sorting/filtering
@@ -154,8 +163,8 @@ app/src/main/java/com/music/
 
 ## Known Limitations
 
-- **Active Beta:** Some edge cases in streaming resolution, lyrics availability, and video playback depend on upstream third-party endpoints and may break or change without notice.
-- **No official public store release or bundled signing config:** You must build locally or configure your own signing keys for release APKs.
+- **Third-party endpoints:** Streaming resolution, lyrics availability, and video playback depend on external upstream sources and may change without notice.
+- **Signing key required for signed APKs:** Debug builds compile out of the box; signed release APKs require your own `keystore.properties` or CI secrets.
 - **Spatial Audio:** Tuned for stereo headphones/earbuds; it is a custom stereo-to-binaural DSP enhancement and **not** Dolby Atmos or multichannel object decoding.
 - **Crossfade:** Disabled automatically when Video Mode or Repeat One is active, or when a track is shorter than twice the configured fade duration plus lead margin.
 - **Bundled sample/fallback artwork:** Verify distribution rights for images in `app/src/main/res/drawable-nodpi/` before publishing binary releases (see License & Audit notes below).

@@ -27,8 +27,10 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.Bolt
+import androidx.compose.material.icons.rounded.ChevronRight
 import androidx.compose.material.icons.rounded.Lyrics
 import androidx.compose.material.icons.rounded.SurroundSound
+import androidx.compose.material.icons.rounded.SystemUpdate
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -64,6 +66,8 @@ import com.music.saturn.components.pressScale
 /** Dedicated Apple Music-style About screen showcasing Saturn's original logo and creator credits. */
 @Composable
 fun AboutScreen(
+    updateAvailable: Boolean = false,
+    onOpenUpdates: () -> Unit = {},
     onBack: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
@@ -184,8 +188,83 @@ fun AboutScreen(
                 }
             }
 
-            item(key = "about-app-info") {
+            item(key = "about-updates") {
                 StaggeredEntrance(index = 1) {
+                    AboutSectionHeader("VERSION & UPDATES")
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(16.dp))
+                            .background(cardBg),
+                    ) {
+                        val updInteraction = remember { MutableInteractionSource() }
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clickable(
+                                    interactionSource = updInteraction,
+                                    indication = ripple(),
+                                    role = Role.Button,
+                                    onClick = onOpenUpdates,
+                                )
+                                .padding(horizontal = 16.dp, vertical = 13.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .size(30.dp)
+                                    .clip(RoundedCornerShape(8.dp))
+                                    .background(if (isDark) Color.White.copy(alpha = 0.12f) else Color.Black.copy(alpha = 0.08f)),
+                                contentAlignment = Alignment.Center,
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.SystemUpdate,
+                                    contentDescription = null,
+                                    tint = ink,
+                                    modifier = Modifier.size(18.dp),
+                                )
+                            }
+                            Spacer(Modifier.width(14.dp))
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = "Updates",
+                                    fontSize = 15.sp,
+                                    fontWeight = FontWeight.Medium,
+                                    color = ink,
+                                )
+                                Text(
+                                    text = if (updateAvailable) {
+                                        "A new version is available"
+                                    } else {
+                                        "v${BuildConfig.VERSION_NAME} · Check for updates"
+                                    },
+                                    fontSize = 12.5.sp,
+                                    color = if (updateAvailable) ink else muted,
+                                )
+                            }
+                            if (updateAvailable) {
+                                Box(
+                                    modifier = Modifier
+                                        .size(8.dp)
+                                        .clip(CircleShape)
+                                        .background(ink),
+                                )
+                                Spacer(Modifier.width(6.dp))
+                            }
+                            Icon(
+                                imageVector = Icons.Rounded.ChevronRight,
+                                contentDescription = null,
+                                tint = muted,
+                                modifier = Modifier.size(20.dp),
+                            )
+                        }
+                    }
+                }
+                Spacer(Modifier.height(24.dp))
+            }
+
+            item(key = "about-app-info") {
+                StaggeredEntrance(index = 2) {
                     AboutSectionHeader("APPLICATION")
                     Column(
                         modifier = Modifier
@@ -195,13 +274,13 @@ fun AboutScreen(
                     ) {
                         AboutInfoRow("App Name", "Saturn", ink, muted)
                         HorizontalDivider(modifier = Modifier.padding(start = 16.dp), thickness = 0.5.dp, color = divider)
-                        AboutInfoRow("Version", BuildConfig.VERSION_NAME, ink, muted)
+                        AboutInfoRow("Version", "${BuildConfig.VERSION_NAME} (${BuildConfig.VERSION_CODE})", ink, muted)
                         HorizontalDivider(modifier = Modifier.padding(start = 16.dp), thickness = 0.5.dp, color = divider)
                         AboutInfoRow("Developer", "Mayur Mahajan", ink, muted)
                         HorizontalDivider(modifier = Modifier.padding(start = 16.dp), thickness = 0.5.dp, color = divider)
                         AboutInfoRow("Platform", "Android", ink, muted)
                         HorizontalDivider(modifier = Modifier.padding(start = 16.dp), thickness = 0.5.dp, color = divider)
-                        AboutInfoRow("Audio Engine", "Media3 · Adaptive Opus / AAC", ink, muted)
+                        AboutInfoRow("Audio Engine", "Media3 · Opus / AAC", ink, muted)
                     }
                 }
                 Spacer(Modifier.height(24.dp))
@@ -333,10 +412,26 @@ private fun AboutInfoRow(label: String, value: String, ink: Color, muted: Color)
         modifier = Modifier
             .fillMaxWidth()
             .padding(horizontal = 16.dp, vertical = 13.5.dp),
+        horizontalArrangement = Arrangement.spacedBy(12.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        Text(text = label, fontSize = 15.sp, color = muted, modifier = Modifier.weight(1f))
-        Text(text = value, fontSize = 15.sp, fontWeight = FontWeight.Medium, color = ink)
+        Text(
+            text = label,
+            fontSize = 14.5.sp,
+            color = muted,
+            maxLines = 1,
+            softWrap = false,
+        )
+        Text(
+            text = value,
+            fontSize = 14.5.sp,
+            fontWeight = FontWeight.Medium,
+            color = ink,
+            textAlign = TextAlign.End,
+            maxLines = 1,
+            overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
+            modifier = Modifier.weight(1f),
+        )
     }
 }
 

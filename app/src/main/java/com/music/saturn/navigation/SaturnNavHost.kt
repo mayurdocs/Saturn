@@ -47,6 +47,7 @@ import kotlinx.coroutines.launch
 import com.music.saturn.ui.settings.AboutScreen
 import com.music.saturn.ui.settings.SettingsScreen
 import com.music.saturn.ui.settings.SettingsViewModel
+import com.music.saturn.ui.settings.UpdatesScreen
 
 @Composable
 fun SaturnNavHost(
@@ -285,7 +286,41 @@ fun SaturnNavHost(
                     fadeOut(tween(180))
             },
         ) {
-            AboutScreen(onBack = { navController.popBackStack() })
+            val ctx = LocalContext.current
+            val container = remember(ctx) { (ctx.applicationContext as SaturnApplication).container }
+            val updateState by container.updateManager.state.collectAsStateWithLifecycle()
+            AboutScreen(
+                updateAvailable = updateState.hasUpdateBadge,
+                onOpenUpdates = { navController.navigate(Routes.UPDATES) },
+                onBack = { navController.popBackStack() },
+            )
+        }
+
+        composable(
+            route = Routes.UPDATES,
+            enterTransition = {
+                slideInHorizontally(tween(300, easing = FastOutSlowInEasing)) { it / 4 } +
+                    fadeIn(tween(240, easing = FastOutSlowInEasing))
+            },
+            exitTransition = { fadeOut(tween(180)) },
+            popEnterTransition = { fadeIn(tween(220)) },
+            popExitTransition = {
+                slideOutHorizontally(tween(260, easing = FastOutSlowInEasing)) { it / 4 } +
+                    fadeOut(tween(180))
+            },
+        ) {
+            val ctx = LocalContext.current
+            val container = remember(ctx) { (ctx.applicationContext as SaturnApplication).container }
+            val updateState by container.updateManager.state.collectAsStateWithLifecycle()
+            UpdatesScreen(
+                state = updateState,
+                onCheckForUpdates = { container.updateManager.checkForUpdates(manual = true) },
+                onDownloadUpdate = { container.updateManager.downloadUpdate() },
+                onCancelDownload = { container.updateManager.cancelDownload() },
+                onInstallUpdate = { container.updateManager.launchInstaller(ctx) },
+                onDeleteDownload = { container.updateManager.deleteDownloadedUpdate() },
+                onBack = { navController.popBackStack() },
+            )
         }
 
         composable(

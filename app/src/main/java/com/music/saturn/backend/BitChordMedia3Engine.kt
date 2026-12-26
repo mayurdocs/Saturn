@@ -1554,9 +1554,9 @@ class BitChordMedia3Engine(
         preloadJob = scope.launch {
             val currentCached = audioCache.isCached(curSong.id)
             val delayMs = when {
-                currentCached -> 400L
-                BitChordBridge.isMetered() -> 2_500L
-                else -> 1_200L
+                currentCached -> 180L
+                BitChordBridge.isMetered() -> 2_000L
+                else -> 900L
             }
             delay(delayMs)
             if (myGen != generation || _state.value.isVideoMode || _state.value.repeatMode == RepeatMode.ONE) {

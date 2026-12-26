@@ -9,6 +9,7 @@ object Routes {
     const val LIBRARY = "library"
     const val SETTINGS = "settings"
     const val ABOUT = "about"
+    const val UPDATES = "updates"
     const val REPLAY = "replay"
     const val HISTORY = "history"
     const val CATEGORY = "category/{title}/{query}/{colorIndex}"

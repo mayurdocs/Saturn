@@ -49,6 +49,7 @@ google-services.json
 *.hprof
 captures/
 output-metadata.json
+release-assets/
 
 # Profiling, crashes & local scratch logs
 hs_err_pid*.log
