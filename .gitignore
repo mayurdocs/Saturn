@@ -1,0 +1,63 @@
+# Gradle
+.gradle/
+.kotlin/
+build/
+app/build/
+**/build/
+gradle-app.setting
+!gradle-wrapper.jar
+!gradle-wrapper.properties
+
+# Local configuration & SDK paths
+local.properties
+
+# IDE / Android Studio
+*.iml
+.idea/
+*.ipr
+*.iws
+.vscode/
+.DS_Store
+Thumbs.db
+
+# Native / CMake artifacts
+.externalNativeBuild/
+.cxx/
+app/.cxx/
+
+# Signing keys, keystores & secrets
+*.jks
+*.keystore
+*.pk8
+*.pem
+*.key
+*.p12
+*.pfx
+keystore.properties
+signing.properties
+secrets.properties
+.env
+.env.*
+google-services.json
+**/service-account*.json
+
+# Build outputs & packaged artifacts
+*.apk
+*.aab
+*.ap_
+*.dex
+*.hprof
+captures/
+output-metadata.json
+
+# Profiling, crashes & local scratch logs
+hs_err_pid*.log
+replay_pid*.log
+build-log.txt
+build-out.txt
+build-output.txt
+colon-output.txt
+deps-log.txt
+errors.txt
+test-log.txt
+*.log

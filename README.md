@@ -1,0 +1,178 @@
+# Saturn
+
+**Music, refined for speed, clarity, and pure immersion.**
+
+Saturn is an Android music streaming app built with Kotlin, Jetpack Compose, and Media3/ExoPlayer. It pairs a minimal, Apple Music–inspired dark/light interface with fast adaptive streaming, ranged disk caching, zero-restart crossfade, headphone-focused spatial audio processing, synced lyrics, playlists, listening analytics, and optional YouTube Music sign-in.
+
+> **Project Status:** **Active Development / Beta**  
+> Features, performance tuning, and API integrations are actively evolving. Expect occasional rough edges while stability and polish continue to improve.
+
+---
+
+## Screenshots
+
+> Add real device screenshots under `docs/screenshots/` and update the links below before publishing.
+
+| Home | Full Player | Synced Lyrics | Queue |
+| :---: | :---: | :---: | :---: |
+| *`[Screenshot Placeholder: Home]`* | *`[Screenshot Placeholder: Full Player]`* | *`[Screenshot Placeholder: Lyrics]`* | *`[Screenshot Placeholder: Queue]`* |
+
+| Search & Categories | Library & Playlists | Your Replay | Settings & About |
+| :---: | :---: | :---: | :---: |
+| *`[Screenshot Placeholder: Search]`* | *`[Screenshot Placeholder: Library]`* | *`[Screenshot Placeholder: Replay]`* | *`[Screenshot Placeholder: Settings]`* |
+
+---
+
+## Key Features
+
+### Playback & Audio Engine
+- **Media3 / ExoPlayer pipeline** running inside a foreground `MediaSessionService` (`PlaybackService`) for reliable background and lock-screen playback.
+- **Fast adaptive streaming** with Opus/AAC selection, in-flight request deduplication, 15-minute stream URL caching, and adaptive fallback resolution.
+- **Chunked disk caching & deep buffering** (`1 MB` ranged chunks, configurable LRU cache limit of `250 MB / 500 MB / 1 GB / 2 GB`, retry backoff on transient chunk drops, and up to `8 MB` lookahead buffer).
+- **Gapless preloading & dual-deck Crossfade** (`Off / 2s / 4s / 6s / 8s / 10s`) with equal-power sine/cosine volume automation, synced artwork crossfade, and zero-restart deck swapping (including smooth crossfade on manual **Next** taps).
+- **Headphone Spatial Audio (Beta)** — single ON/OFF toggle in Settings powered by a live PCM binaural DSP processor (`BinauralSpatialDsp` + `SpatialAudioProcessor`) with Android Spatializer compatibility checks and clean bypass when OFF.
+- **Playback controls:** variable speed (`0.75× / 1× / 1.25× / 1.5×`), sleep timer, volume normalization (`LoudnessEnhancer`), shuffle, repeat modes, and optional music video mode.
+
+### Interface & Experience
+- **Apple Music–inspired Material 3 UI** with pure AMOLED dark mode (`#000000`) and clean light mode (`#F2F2F7`).
+- **Full-screen player** with dynamic artwork backdrop mesh, live seekable playback info panel (source vs decoded format, sample rate, cache state, and spatial status), comments sheet, copy/share actions, and clickable multi-artist credits.
+- **Synced lyrics & translation** with smooth animated lyric lines and quick translation controls.
+- **Queue management** with drag-to-reorder handles, swipe-to-remove, radio continuation, and song context menus.
+- **Search & Browse Categories** with instant search results (songs, albums, playlists, artists, videos) and dedicated gradient category screens.
+- **Library & Playlists** supporting create, rename, delete, reorder, remove track, and smart related-song suggestions inside playlists.
+- **Home Discovery & Onboarding** with first-run preference setup, optional YouTube Music sign-in, and an on-device listening brain (`SaturnRecommendationBrain`).
+- **Your Replay** dedicated activity (`ReplayActivity`) featuring animated circular completion, daily rhythm, artist share, and mood spectrum charts based on local listening history.
+- **Settings & About** with cache limit control, Wi-Fi-only streaming, preload/gapless toggles, crossfade, spatial audio, keep screen on, reset settings, and creator links.
+
+---
+
+## Tech Stack
+
+| Layer | Technologies |
+| :--- | :--- |
+| **Language** | Kotlin `2.4.21` (Java `17` target) |
+| **UI** | Jetpack Compose (`2026.02.01` BOM), Material 3, Material Icons Extended, Navigation Compose |
+| **Media & Audio** | AndroidX Media3 / ExoPlayer `1.11.2` (Core, HLS, DASH, Session, DataSource, OkHttp) |
+| **Persistence** | Room `2.8.5` (KSP), DataStore Preferences `1.3.0` |
+| **Networking & Parsing** | OkHttp `4.12.1`, Ktor Client `3.5.2`, Jsoup `1.22.2`, Kotlinx Serialization `1.11.0`, Coroutines `1.11.0` |
+| **Streaming Extraction** | `innertubex-android` (`v0.14.0`), `NewPipeExtractor` (`v0.26.3`), `quickjs-kt-android` (`1.0.14`) |
+| **Images** | Coil 3 (`3.7.0`) with OkHttp network fetcher |
+| **Build System** | Gradle `9.6.0`, Android Gradle Plugin `9.4.1`, KSP `2.3.16`, Configuration Cache |
+
+---
+
+## Architecture
+
+Saturn follows a single-app modular package structure separating UI screens, Media3 playback control, local storage, and streaming backend components:
+
+```text
+app/src/main/java/com/music/
+├── saturn/
+│   ├── backend/        # BitChordMedia3Engine, BitChordAudioCache, SpatialAudioProcessor,
+│   │                   # BinauralSpatialDsp, SaturnRecommendationBrain, account/playlist stores
+│   ├── components/     # Reusable Compose UI (artwork, song rows, context menus, motion)
+│   ├── data/           # AppContainer, contracts, fallback/sample catalog
+│   ├── domain/         # Core domain models & MusicRepository interface
+│   ├── lyrics/         # LRC parsing helpers
+│   ├── navigation/     # Destinations, bottom nav bar, SaturnNavHost
+│   ├── player/         # PlaybackEngine interface, PlaybackService, PlayerViewModel
+│   ├── settings/       # UserSettings & DataStoreSettingsRepository
+│   ├── ui/             # home, search, library, player, onboarding, replay, settings, theme
+│   ├── MainActivity.kt
+│   └── SaturnApplication.kt
+└── bitchord/
+    ├── auth/           # Session data sync helpers
+    ├── data/           # InnerTube client, stream resolvers, lyrics providers, HTTP, proxy
+    └── playback/       # ChunkedDataSource, DynamicLruCacheEvictor, SleepTimer, EQ/limiter utils
+```
+
+- **UI state flow:** Compose screens observe immutable `StateFlow` state exposed by ViewModels and `PlaybackEngine` (`BitChordMedia3Engine`).
+- **Playback lifecycle:** Owned by `PlaybackService` (`MediaSessionService`), independent of Activity/screen lifecycle.
+- **Audio DSP:** `SpatialAudioProcessor` sits directly inside ExoPlayer's audio renderer sink chain so Spatial Audio processes decoded PCM frames live with zero restart.
+- **Debug instrumentation:** `SaturnPerf` timings are gated behind `BuildConfig.DEBUG` and never exposed in the UI.
+
+---
+
+## Requirements & Build Instructions
+
+### Prerequisites
+- **Android Studio** with support for **AGP `9.4.1`** and **Compile SDK `37`** (minor API level `2`).
+- **JDK `17`** (configured automatically via Gradle / Android Studio).
+- **Android device or emulator** running **Android 8.0 (API `26`)** or higher.
+- Internet connection to resolve dependencies from Google Maven, Maven Central, and JitPack.
+
+### Build & Run
+1. Clone the repository:
+   ```bash
+   git clone https://github.com/mayurdocs/Saturn.git
+   cd Saturn
+   ```
+2. Open the project in Android Studio and let Gradle sync, **or** build from the command line:
+   - **Windows (PowerShell):**
+     ```powershell
+     .\gradlew.bat :app:assembleDebug
+     ```
+   - **macOS / Linux:**
+     ```bash
+     ./gradlew :app:assembleDebug
+     ```
+3. Run unit tests:
+   ```powershell
+   .\gradlew.bat :app:testDebugUnitTest
+   ```
+4. Install onto a connected Android device:
+   ```powershell
+   .\gradlew.bat :app:installDebug
+   ```
+
+> **Note:** `local.properties` is intentionally excluded via `.gitignore`. Android Studio generates it automatically, or create it locally with your `sdk.dir` path.
+
+---
+
+## Planned Features & Roadmap
+
+- [ ] Official signed release builds and reproducible CI workflow
+- [ ] Real device screenshots and demo media in `docs/screenshots/`
+- [ ] Offline downloads manager for playlists and albums
+- [ ] Enhanced playlist import/export and richer library sorting/filtering
+- [ ] Broader cross-device and Bluetooth codec/spatial testing
+- [ ] Automated instrumentation (UI) tests for core playback and crossfade flows
+
+---
+
+## Known Limitations
+
+- **Active Beta:** Some edge cases in streaming resolution, lyrics availability, and video playback depend on upstream third-party endpoints and may break or change without notice.
+- **No official public store release or bundled signing config:** You must build locally or configure your own signing keys for release APKs.
+- **Spatial Audio:** Tuned for stereo headphones/earbuds; it is a custom stereo-to-binaural DSP enhancement and **not** Dolby Atmos or multichannel object decoding.
+- **Crossfade:** Disabled automatically when Video Mode or Repeat One is active, or when a track is shorter than twice the configured fade duration plus lead margin.
+- **Bundled sample/fallback artwork:** Verify distribution rights for images in `app/src/main/res/drawable-nodpi/` before publishing binary releases (see License & Audit notes below).
+- **Lyrics & metadata:** Availability depends on external providers; fields unavailable for a given track are omitted rather than fabricated.
+
+---
+
+## Credits & Acknowledgements
+
+- **Design & Development:** [Mayur Mahajan](https://github.com/mayurdocs/Saturn) · [Instagram](https://www.instagram.com/mxyur_exe/)
+- **Backend & Core Libraries:**
+  - [TeamBitChord/BitChord](https://github.com/TeamBitChord/BitChord) — streaming/caching/backend components and design inspiration (`GPL-3.0`)
+  - [MetrolistGroup/innertubex](https://github.com/MetrolistGroup/innertubex) — InnerTubeX Android library (`GPL-3.0`)
+  - [TeamNewPipe/NewPipeExtractor](https://github.com/TeamNewPipe/NewPipeExtractor) — fallback stream extraction (`GPL-3.0`)
+  - [dokar3/quickjs-kt](https://github.com/dokar3/quickjs-kt) — QuickJS runtime for Android (`Apache-2.0`)
+  - [AndroidX / Jetpack Compose / Media3](https://developer.android.com/jetpack) (`Apache-2.0`)
+  - [Coil](https://coil-kt.github.io/coil/) (`Apache-2.0`), [OkHttp](https://square.github.io/okhttp/) (`Apache-2.0`), [Ktor](https://ktor.io/) (`Apache-2.0`), [Jsoup](https://jsoup.org/) (`MIT`)
+  - **Poppins** typeface bundled under `app/src/main/res/font/` (`SIL Open Font License 1.1`)
+
+---
+
+## License
+
+**No license file has been added yet.** License terms must be explicitly chosen by the repository owner before public licensing/distribution.
+
+> **Important licensing notice:** Saturn currently includes/depends on **`GPL-3.0`** components (`BitChord`, `NewPipeExtractor`, and `innertubex`). Please verify copyleft compatibility (such as releasing under `GPL-3.0` or replacing those dependencies) before selecting a license and publishing binaries or source code publicly.
+
+---
+
+## Disclaimer
+
+Saturn is an independent project created for personal and educational use. It is not affiliated with, endorsed by, or sponsored by Apple, Google, or YouTube. All trademarks, artist names, and streaming content belong to their respective owners.

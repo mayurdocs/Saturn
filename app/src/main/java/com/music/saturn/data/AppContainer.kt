@@ -1,0 +1,85 @@
+package com.music.saturn.data
+
+import android.content.Context
+import androidx.annotation.OptIn
+import androidx.media3.common.util.UnstableApi
+import androidx.room.Room
+import com.music.saturn.backend.BitChordAudioCache
+import com.music.saturn.backend.BitChordBridge
+import com.music.saturn.backend.BitChordDatabase
+import com.music.saturn.backend.BitChordMedia3Engine
+import com.music.saturn.backend.BitChordMusicRepository
+import com.music.saturn.backend.SaturnRecommendationBrain
+import com.music.saturn.backend.SubscribedArtistsStore
+import com.music.saturn.backend.UserPlaylistStore
+import com.music.saturn.domain.repository.MusicRepository
+import com.music.saturn.player.PlaybackEngine
+import com.music.saturn.settings.DataStoreSettingsRepository
+import com.music.saturn.settings.SettingsRepository
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.launch
+
+/** Dependency container wiring Saturn's audio engine, storage, and recommendation brain. */
+@OptIn(UnstableApi::class)
+class AppContainer(context: Context) {
+
+    private val appContext = context.applicationContext
+    private val applicationScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+
+    init {
+        BitChordBridge.init(appContext)
+    }
+
+    val database: BitChordDatabase = Room.databaseBuilder(
+        appContext,
+        BitChordDatabase::class.java,
+        "saturn_bitchord.db",
+    ).fallbackToDestructiveMigration(true).build()
+
+    val recommendationBrain = SaturnRecommendationBrain(appContext)
+    val accountStore = com.music.saturn.backend.SaturnAccountStore(appContext)
+    val userPlaylistStore = UserPlaylistStore(appContext)
+    val subscribedArtistsStore = SubscribedArtistsStore(appContext)
+    private val repositoryImpl = BitChordMusicRepository(
+        database = database,
+        playlistStore = userPlaylistStore,
+        subscribedArtistsStore = subscribedArtistsStore,
+        brain = recommendationBrain,
+    )
+    val musicRepository: MusicRepository = repositoryImpl
+    val settingsRepository: SettingsRepository = DataStoreSettingsRepository(appContext)
+
+    val audioCache = BitChordAudioCache(appContext)
+
+    val playbackEngine: PlaybackEngine = BitChordMedia3Engine(
+        context = appContext,
+        repository = repositoryImpl,
+        settingsRepository = settingsRepository,
+        audioCache = audioCache,
+        brain = recommendationBrain,
+    )
+
+    init {
+        applicationScope.launch {
+            repositoryImpl.warmUp()
+        }
+    }
+
+    fun totalCacheSizeBytes(): Long {
+        val appCache = runCatching {
+            appContext.cacheDir.walkBottomUp().filter { it.isFile }.sumOf { it.length() }
+        }.getOrDefault(0L)
+        return appCache + audioCache.totalSizeBytes()
+    }
+
+    suspend fun clearAllCaches() {
+        audioCache.clearAll()
+        repositoryImpl.clearLyricsCache()
+        runCatching {
+            appContext.cacheDir.listFiles()?.forEach { it.deleteRecursively() }
+            appContext.externalCacheDir?.listFiles()?.forEach { it.deleteRecursively() }
+        }
+    }
+}
