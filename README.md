@@ -1,6 +1,18 @@
-# Saturn
+<div align="center">
+  <img src="docs/images/saturn-logo.png" alt="Saturn Logo" width="124" height="124" />
+  <h1>Saturn</h1>
+  <p><strong>Music, refined for speed, clarity, and pure immersion.</strong></p>
+  <p>
+    <img src="https://img.shields.io/badge/Platform-Android%208.0%2B-black?style=flat-square&logo=android" alt="Platform" />
+    <img src="https://img.shields.io/badge/UI-Jetpack%20Compose-1c1c1e?style=flat-square&logo=jetpackcompose" alt="Jetpack Compose" />
+    <img src="https://img.shields.io/badge/Audio-Media3%20%2F%20ExoPlayer-1c1c1e?style=flat-square" alt="Media3" />
+    <img src="https://img.shields.io/badge/Status-Active%20Beta-007aff?style=flat-square" alt="Status: Beta" />
+  </p>
+</div>
 
-**Music, refined for speed, clarity, and pure immersion.**
+<p align="center">
+  <img src="docs/images/social-preview.png" alt="Saturn Preview" width="100%" />
+</p>
 
 Saturn is an Android music streaming app built with Kotlin, Jetpack Compose, and Media3/ExoPlayer. It pairs a minimal, Apple Music–inspired dark/light interface with fast adaptive streaming, ranged disk caching, zero-restart crossfade, headphone-focused spatial audio processing, synced lyrics, playlists, listening analytics, and optional YouTube Music sign-in.
 
@@ -11,15 +23,15 @@ Saturn is an Android music streaming app built with Kotlin, Jetpack Compose, and
 
 ## Screenshots
 
-> Add real device screenshots under `docs/screenshots/` and update the links below before publishing.
+Captured directly from Saturn running on Android and presented in iPhone 17 Pro–style frames.
 
 | Home | Full Player | Synced Lyrics | Queue |
 | :---: | :---: | :---: | :---: |
-| *`[Screenshot Placeholder: Home]`* | *`[Screenshot Placeholder: Full Player]`* | *`[Screenshot Placeholder: Lyrics]`* | *`[Screenshot Placeholder: Queue]`* |
+| <img src="docs/screenshots/home.png" alt="Saturn Home" width="210" /> | <img src="docs/screenshots/player.png" alt="Saturn Full Player" width="210" /> | <img src="docs/screenshots/lyrics.png" alt="Saturn Lyrics" width="210" /> | <img src="docs/screenshots/queue.png" alt="Saturn Queue" width="210" /> |
 
-| Search & Categories | Library & Playlists | Your Replay | Settings & About |
+| Search & Categories | Library | Your Replay | About |
 | :---: | :---: | :---: | :---: |
-| *`[Screenshot Placeholder: Search]`* | *`[Screenshot Placeholder: Library]`* | *`[Screenshot Placeholder: Replay]`* | *`[Screenshot Placeholder: Settings]`* |
+| <img src="docs/screenshots/search.png" alt="Saturn Search" width="210" /> | <img src="docs/screenshots/library.png" alt="Saturn Library" width="210" /> | <img src="docs/screenshots/replay.png" alt="Saturn Replay" width="210" /> | <img src="docs/screenshots/about.png" alt="Saturn About" width="210" /> |
 
 ---
 
@@ -132,7 +144,7 @@ app/src/main/java/com/music/
 ## Planned Features & Roadmap
 
 - [ ] Official signed release builds and reproducible CI workflow
-- [ ] Real device screenshots and demo media in `docs/screenshots/`
+- [x] Real device screenshots and branding assets in `docs/`
 - [ ] Offline downloads manager for playlists and albums
 - [ ] Enhanced playlist import/export and richer library sorting/filtering
 - [ ] Broader cross-device and Bluetooth codec/spatial testing
