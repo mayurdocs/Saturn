@@ -29,4 +29,4 @@ Compare the output against the attached `SHA256SUMS.txt` file.
 - **Application ID:** `com.music.saturn`
 - **Version:** `1.0.0` (`versionCode 1`)
 - Spatial Audio is tuned for stereo headphones/earbuds and is not Dolby Atmos.
-- Licensing terms must be confirmed before redistributing third-party `GPL-3.0` components (`BitChord`, `NewPipeExtractor`, `innertubex`).
+- Licensed under **GNU General Public License v3.0 (`GPL-3.0-only`)** — see `LICENSE` and `THIRD_PARTY_NOTICES.md` for full license terms and upstream attributions (`BitChord`, `InnerTubeX`, `NewPipeExtractor`).

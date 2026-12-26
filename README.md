@@ -7,6 +7,7 @@
     <img src="https://img.shields.io/badge/UI-Jetpack%20Compose-1c1c1e?style=flat-square&logo=jetpackcompose" alt="Jetpack Compose" />
     <img src="https://img.shields.io/badge/Audio-Media3%20%2F%20ExoPlayer-1c1c1e?style=flat-square" alt="Media3" />
     <img src="https://img.shields.io/badge/Version-v1.0.0-007aff?style=flat-square" alt="Version 1.0.0" />
+    <img src="https://img.shields.io/badge/License-GPL--3.0--only-1c1c1e?style=flat-square" alt="License: GPL-3.0-only" />
   </p>
 </div>
 
@@ -167,7 +168,7 @@ Use the included PowerShell script to test, build, and generate SHA-256 checksum
 - **Signing key required for signed APKs:** Debug builds compile out of the box; signed release APKs require your own `keystore.properties` or CI secrets.
 - **Spatial Audio:** Tuned for stereo headphones/earbuds; it is a custom stereo-to-binaural DSP enhancement and **not** Dolby Atmos or multichannel object decoding.
 - **Crossfade:** Disabled automatically when Video Mode or Repeat One is active, or when a track is shorter than twice the configured fade duration plus lead margin.
-- **Bundled sample/fallback artwork:** Verify distribution rights for images in `app/src/main/res/drawable-nodpi/` before publishing binary releases (see License & Audit notes below).
+- **Bundled sample/fallback artwork:** See [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md) for details on fallback images under `app/src/main/res/drawable-nodpi/`.
 - **Lyrics & metadata:** Availability depends on external providers; fields unavailable for a given track are omitted rather than fabricated.
 
 ---
@@ -188,9 +189,7 @@ Use the included PowerShell script to test, build, and generate SHA-256 checksum
 
 ## License
 
-**No license file has been added yet.** License terms must be explicitly chosen by the repository owner before public licensing/distribution.
-
-> **Important licensing notice:** Saturn currently includes/depends on **`GPL-3.0`** components (`BitChord`, `NewPipeExtractor`, and `innertubex`). Please verify copyleft compatibility (such as releasing under `GPL-3.0` or replacing those dependencies) before selecting a license and publishing binaries or source code publicly.
+Saturn is licensed under the **GNU General Public License v3.0 (`GPL-3.0-only`)**. See [LICENSE](LICENSE) for the full text and [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md) for dependency licenses and upstream attributions (`BitChord`, `InnerTubeX`, `NewPipeExtractor`, `quickjs-kt`, `AndroidX / Media3`, `Poppins`, and others).
 
 ---
 
