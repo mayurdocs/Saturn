@@ -410,6 +410,15 @@ fun UpdatesScreen(
                             ink = ink,
                             muted = muted,
                         )
+                        if (AppUpdateManager.isStagingEndpoint) {
+                            HorizontalDivider(modifier = Modifier.padding(start = 16.dp), thickness = 0.5.dp, color = divider)
+                            UpdateInfoRow(
+                                label = "Channel",
+                                value = "Staging (Local Test)",
+                                ink = ink,
+                                muted = muted,
+                            )
+                        }
                     }
                 }
             }

@@ -90,6 +90,7 @@ data class UpdateUiState(
     val checksumWasAvailable: Boolean = false,
     val readyApkPath: String? = null,
     val errorMessage: String? = null,
+    val showStartupPrompt: Boolean = false,
 ) {
     val downloadProgress: Float
         get() = if (totalBytes > 0L) (downloadedBytes.toFloat() / totalBytes.toFloat()).coerceIn(0f, 1f) else 0f
@@ -160,6 +161,14 @@ class AppUpdateManager(context: Context) {
                     readyApkPath = savedPath,
                     verifiedSha256 = savedSha,
                     checksumWasAvailable = savedChecksumAvail,
+                    showStartupPrompt = computeShouldAutoPrompt(
+                        kind = UpdateStateKind.READY_TO_INSTALL,
+                        releaseTag = savedTag,
+                        dismissedTag = prefs.getString(KEY_DISMISSED_TAG, null),
+                        snoozedTag = prefs.getString(KEY_SNOOZED_TAG, null),
+                        snoozedUntilMs = prefs.getLong(KEY_SNOOZED_UNTIL_MS, 0L),
+                        nowMs = System.currentTimeMillis(),
+                    ),
                     release = AvailableRelease(
                         tagName = savedTag,
                         versionName = savedVer.toString(),
@@ -181,10 +190,12 @@ class AppUpdateManager(context: Context) {
         return UpdateUiState(lastCheckedAtMs = lastChecked)
     }
 
-    /** Non-blocking automatic startup check, rate-limited to once every 6 hours. */
+    /** Non-blocking automatic startup check, rate-limited to once every 6 hours (always immediate in staging). */
     fun checkIfDue() {
-        val last = prefs.getLong(KEY_LAST_CHECKED, 0L)
-        if (System.currentTimeMillis() - last < AUTO_CHECK_COOLDOWN_MS) return
+        if (!isStagingEndpoint) {
+            val last = prefs.getLong(KEY_LAST_CHECKED, 0L)
+            if (System.currentTimeMillis() - last < AUTO_CHECK_COOLDOWN_MS) return
+        }
         checkForUpdates(manual = false)
     }
 
@@ -200,7 +211,7 @@ class AppUpdateManager(context: Context) {
             val now = System.currentTimeMillis()
             try {
                 val request = Request.Builder()
-                    .url(LATEST_RELEASE_API)
+                    .url(activeReleaseApiUrl())
                     .header("Accept", "application/vnd.github+json")
                     .header("User-Agent", "Saturn-Android/${BuildConfig.VERSION_NAME}")
                     .build()
@@ -300,12 +311,22 @@ class AppUpdateManager(context: Context) {
                             existingReady.exists() &&
                             prefs.getString(KEY_READY_APK_TAG, null) == release.tagName
 
+                        val targetKind = if (alreadyDownloaded) UpdateStateKind.READY_TO_INSTALL else UpdateStateKind.UPDATE_AVAILABLE
+                        val prompt = computeShouldAutoPrompt(
+                            kind = targetKind,
+                            releaseTag = release.tagName,
+                            dismissedTag = prefs.getString(KEY_DISMISSED_TAG, null),
+                            snoozedTag = prefs.getString(KEY_SNOOZED_TAG, null),
+                            snoozedUntilMs = prefs.getLong(KEY_SNOOZED_UNTIL_MS, 0L),
+                            nowMs = now,
+                        )
                         _state.update {
                             it.copy(
-                                kind = if (alreadyDownloaded) UpdateStateKind.READY_TO_INSTALL else UpdateStateKind.UPDATE_AVAILABLE,
+                                kind = targetKind,
                                 release = release,
                                 lastCheckedAtMs = now,
                                 errorMessage = null,
+                                showStartupPrompt = prompt,
                             )
                         }
                     } else {
@@ -318,6 +339,7 @@ class AppUpdateManager(context: Context) {
                                 readyApkPath = null,
                                 verifiedSha256 = null,
                                 errorMessage = null,
+                                showStartupPrompt = false,
                             )
                         }
                     }
@@ -506,6 +528,36 @@ class AppUpdateManager(context: Context) {
         }
     }
 
+    /** Dismisses the startup update dialog for the current available version until a newer release ships. */
+    fun dismissUpdateForCurrentVersion() {
+        val tag = _state.value.release?.tagName
+        if (!tag.isNullOrBlank()) {
+            prefs.edit()
+                .putString(KEY_DISMISSED_TAG, tag)
+                .remove(KEY_SNOOZED_TAG)
+                .remove(KEY_SNOOZED_UNTIL_MS)
+                .apply()
+        }
+        _state.update { it.copy(showStartupPrompt = false) }
+    }
+
+    /** Snoozes the startup update dialog for 24 hours without permanently dismissing this version. */
+    fun remindMeLater() {
+        val tag = _state.value.release?.tagName
+        if (!tag.isNullOrBlank()) {
+            prefs.edit()
+                .putString(KEY_SNOOZED_TAG, tag)
+                .putLong(KEY_SNOOZED_UNTIL_MS, System.currentTimeMillis() + REMIND_SNOOZE_MS)
+                .apply()
+        }
+        _state.update { it.copy(showStartupPrompt = false) }
+    }
+
+    /** Closes the startup dialog only for the current in-memory error/state without persisting dismissal. */
+    fun hideStartupPromptTemporarily() {
+        _state.update { it.copy(showStartupPrompt = false) }
+    }
+
     /**
      * Launches Android's official package installer for user-approved installation.
      * Never installs silently!
@@ -629,7 +681,17 @@ class AppUpdateManager(context: Context) {
     companion object {
         const val REPO_URL = "https://github.com/mayurdocs/Saturn"
         const val RELEASES_PAGE_URL = "$REPO_URL/releases"
-        private const val LATEST_RELEASE_API = "https://api.github.com/repos/mayurdocs/Saturn/releases/latest"
+        internal const val LATEST_RELEASE_API = "https://api.github.com/repos/mayurdocs/Saturn/releases/latest"
+
+        /** True only when explicitly compiled with `-PsaturnStagingUpdateUrl=...`. Always false in production. */
+        val isStagingEndpoint: Boolean
+            get() = BuildConfig.STAGING_UPDATE_URL.isNotBlank()
+
+        internal fun activeReleaseApiUrl(): String =
+            resolveReleaseApiUrl(BuildConfig.STAGING_UPDATE_URL)
+
+        internal fun resolveReleaseApiUrl(stagingOverride: String?): String =
+            stagingOverride?.trim()?.takeIf { it.isNotEmpty() } ?: LATEST_RELEASE_API
         private const val AUTO_CHECK_COOLDOWN_MS = 6L * 60 * 60 * 1000L
         private const val PREFS_NAME = "saturn_updates"
         private const val UPDATES_FOLDER = "updates"
@@ -641,6 +703,40 @@ class AppUpdateManager(context: Context) {
         private const val KEY_READY_NOTES = "ready_notes"
         private const val KEY_READY_PUBLISHED = "ready_published"
         private const val KEY_READY_URL = "ready_url"
+        private const val KEY_DISMISSED_TAG = "dismissed_version_tag"
+        private const val KEY_SNOOZED_TAG = "snoozed_version_tag"
+        private const val KEY_SNOOZED_UNTIL_MS = "snoozed_until_ms"
+        internal const val REMIND_SNOOZE_MS = 24L * 60 * 60 * 1000L // 24 hours
+
+        /**
+         * Pure decision helper for whether to show the automatic startup update dialog.
+         * Never prompts when up-to-date, dismissed for this exact version, or snoozed.
+         * Automatically re-enables prompting if a genuinely newer version tag is released.
+         */
+        internal fun computeShouldAutoPrompt(
+            kind: UpdateStateKind,
+            releaseTag: String?,
+            dismissedTag: String?,
+            snoozedTag: String?,
+            snoozedUntilMs: Long,
+            nowMs: Long,
+        ): Boolean {
+            if (kind != UpdateStateKind.UPDATE_AVAILABLE && kind != UpdateStateKind.READY_TO_INSTALL) {
+                return false
+            }
+            val relVer = SemVer.parse(releaseTag) ?: return false
+            if (!dismissedTag.isNullOrBlank()) {
+                val disVer = SemVer.parse(dismissedTag)
+                if (disVer != null && relVer <= disVer) return false
+                if (disVer == null && dismissedTag.equals(releaseTag, ignoreCase = true)) return false
+            }
+            if (!snoozedTag.isNullOrBlank() && snoozedUntilMs > nowMs) {
+                val snVer = SemVer.parse(snoozedTag)
+                if (snVer != null && relVer <= snVer) return false
+                if (snVer == null && snoozedTag.equals(releaseTag, ignoreCase = true)) return false
+            }
+            return true
+        }
 
         private val shaHexRegex = Regex("""\b([a-fA-F0-9]{64})\b""")
         private val shaNotesRegex = Regex("""(?i)sha-?256\s*[:=]\s*`?([a-fA-F0-9]{64})`?""")

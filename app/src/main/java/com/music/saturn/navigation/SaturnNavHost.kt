@@ -90,6 +90,7 @@ fun SaturnNavHost(
                 onToggleLike = viewModel::toggleLike,
                 onSelectMood = viewModel::onSelectMood,
                 onRefresh = viewModel::refresh,
+                onAppResume = viewModel::onAppResume,
                 onOpenSettings = { navController.navigate(Routes.SETTINGS) },
                 onOpenSearch = { navController.navigateToMainTab(Routes.SEARCH) },
                 onOpenLibrary = { navController.navigateToMainTab(Routes.LIBRARY) },
@@ -245,13 +246,33 @@ fun SaturnNavHost(
             val clearing by settingsViewModel.isClearingCache.collectAsStateWithLifecycle()
             LaunchedEffect(Unit) { settingsViewModel.refreshCacheInfo() }
             val ctx = LocalContext.current
+            val container = remember(ctx) { (ctx.applicationContext as SaturnApplication).container }
+            val syncScope = androidx.compose.runtime.rememberCoroutineScope()
+            var isSyncing by remember { mutableStateOf(false) }
+            var syncMsg by remember { mutableStateOf<String?>(null) }
             SettingsScreen(
                 settings = settings,
                 cacheSizeLabel = cacheSize,
                 isClearingCache = clearing,
                 connectedAccount = connectedAccount,
                 onOpenSignIn = onOpenSignIn,
-                onSignOut = onSignOut,
+                onSignOut = {
+                    syncMsg = null
+                    onSignOut()
+                },
+                onSyncAccount = {
+                    if (!isSyncing) {
+                        isSyncing = true
+                        syncScope.launch {
+                            val summary = runCatching { container.syncAccountNow() }.getOrNull()
+                            syncMsg = summary?.message ?: "Sync failed — using local & Guest library."
+                            runCatching { container.musicRepository.homeFeed(forceRefresh = true) }
+                            isSyncing = false
+                        }
+                    }
+                },
+                isSyncingAccount = isSyncing,
+                syncStatusMessage = syncMsg,
                 onRetuneTaste = onRetuneTaste,
                 onOpenReplay = { ctx.startActivity(Intent(ctx, ReplayActivity::class.java)) },
                 onOpenAbout = { navController.navigate(Routes.ABOUT) },

@@ -41,4 +41,94 @@ class AppUpdateManagerTest {
         val notes = "### Integrity\nSHA-256: `$sample`\n"
         assertEquals(sample, AppUpdateManager.extractSha256FromNotes(notes))
     }
+
+    @Test
+    fun stagingEndpointDefaultsToProductionAndOverridesSafely() {
+        assertEquals(
+            "https://api.github.com/repos/mayurdocs/Saturn/releases/latest",
+            AppUpdateManager.resolveReleaseApiUrl(""),
+        )
+        assertEquals(
+            "https://api.github.com/repos/mayurdocs/Saturn/releases/latest",
+            AppUpdateManager.resolveReleaseApiUrl("   "),
+        )
+        assertEquals(
+            "https://api.github.com/repos/mayurdocs/Saturn/releases/latest",
+            AppUpdateManager.resolveReleaseApiUrl(null),
+        )
+        assertEquals(
+            "http://127.0.0.1:8787/repos/mayurdocs/Saturn/releases/latest",
+            AppUpdateManager.resolveReleaseApiUrl("http://127.0.0.1:8787/repos/mayurdocs/Saturn/releases/latest"),
+        )
+    }
+
+    @Test
+    fun startupPromptRespectsDismissAndSnoozeAndRepromptsForNewerVersion() {
+        val now = 1_000_000_000L
+        // Prompts when update available and never dismissed/snoozed.
+        assertTrue(
+            AppUpdateManager.computeShouldAutoPrompt(
+                kind = UpdateStateKind.UPDATE_AVAILABLE,
+                releaseTag = "v1.0.3",
+                dismissedTag = null,
+                snoozedTag = null,
+                snoozedUntilMs = 0L,
+                nowMs = now,
+            )
+        )
+        // Never prompts when up to date or no releases.
+        assertTrue(
+            !AppUpdateManager.computeShouldAutoPrompt(
+                kind = UpdateStateKind.UP_TO_DATE,
+                releaseTag = "v1.0.2",
+                dismissedTag = null,
+                snoozedTag = null,
+                snoozedUntilMs = 0L,
+                nowMs = now,
+            )
+        )
+        // Dismissed exact version -> stays hidden.
+        assertTrue(
+            !AppUpdateManager.computeShouldAutoPrompt(
+                kind = UpdateStateKind.UPDATE_AVAILABLE,
+                releaseTag = "v1.0.3",
+                dismissedTag = "v1.0.3",
+                snoozedTag = null,
+                snoozedUntilMs = 0L,
+                nowMs = now,
+            )
+        )
+        // Dismissed v1.0.3, now v1.0.4 arrives -> re-prompts!
+        assertTrue(
+            AppUpdateManager.computeShouldAutoPrompt(
+                kind = UpdateStateKind.UPDATE_AVAILABLE,
+                releaseTag = "v1.0.4",
+                dismissedTag = "v1.0.3",
+                snoozedTag = null,
+                snoozedUntilMs = 0L,
+                nowMs = now,
+            )
+        )
+        // Snoozed active -> stays hidden; snooze expired -> prompts again!
+        assertTrue(
+            !AppUpdateManager.computeShouldAutoPrompt(
+                kind = UpdateStateKind.UPDATE_AVAILABLE,
+                releaseTag = "v1.0.3",
+                dismissedTag = null,
+                snoozedTag = "v1.0.3",
+                snoozedUntilMs = now + 60_000L,
+                nowMs = now,
+            )
+        )
+        assertTrue(
+            AppUpdateManager.computeShouldAutoPrompt(
+                kind = UpdateStateKind.UPDATE_AVAILABLE,
+                releaseTag = "v1.0.3",
+                dismissedTag = null,
+                snoozedTag = "v1.0.3",
+                snoozedUntilMs = now - 1L,
+                nowMs = now,
+            )
+        )
+    }
 }

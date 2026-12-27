@@ -1,12 +1,36 @@
-# Add project specific R8 rules here.
-# AGP will combine all keep rule files in src/main/keepRules to pass to R8
-#
-# For more details, see
-#   https://d.android.com/r/tools/r8/keep-rules
+# SATURN R8 keep rules (combined by AGP 9 optimization pipeline)
 
-# If your project uses WebView with JS, uncomment the following
-# and specify the fully qualified class name to the JavaScript interface
-# class:
-#-keepclassmembers class fqcn.of.javascript.interface.for.webview {
-#   public *;
-#}
+# Keep WebView JS bridge methods used by PoToken generation
+-keepclassmembers class com.music.bitchord.data.innertube.potoken.** {
+    @android.webkit.JavascriptInterface <methods>;
+}
+
+# Keep QuickJS native bindings & JNI entrypoints
+-keep class com.dokar.quickjs.** { *; }
+
+# Keep NewPipeExtractor reflection-heavy service/extractor classes
+-keep class org.schabi.newpipe.extractor.** { *; }
+-dontwarn org.schabi.newpipe.extractor.**
+
+# Keep Rhino JS engine used by NewPipeExtractor (suppresses desktop-only java.beans & jdk.dynalink refs)
+-keep class org.mozilla.javascript.** { *; }
+-dontwarn java.beans.**
+-dontwarn jdk.dynalink.**
+-dontwarn org.mozilla.javascript.**
+
+# Keep kotlinx.serialization generated serializers & descriptors
+-keepattributes *Annotation*, InnerClasses
+-dontnote kotlinx.serialization.AnnotationsKt
+-keepclassmembers class kotlinx.serialization.json.** { *** Companion; }
+-keepclasseswithmembers class kotlinx.serialization.json.** { kotlinx.serialization.KSerializer serializer(...); }
+-keep,includedescriptorclasses class com.music.saturn.**$$serializer { *; }
+-keep,includedescriptorclasses class com.music.bitchord.**$$serializer { *; }
+
+# Keep Room entities & DAOs
+-keep class com.music.saturn.backend.*Entity { *; }
+-keep class com.music.saturn.backend.*Dao_Impl { *; }
+-keep class com.music.saturn.backend.BitChordDatabase_Impl { *; }
+
+# Suppress benign JDK-only service references
+-dontwarn javax.script.**
+-dontwarn java.lang.management.**

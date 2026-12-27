@@ -2,6 +2,26 @@
 
 All notable changes to Saturn are documented in this file.
 
+## [1.0.1] — Two-Engine Home Recommendations, Auto-Update Dialog & APK Optimization
+
+### Added
+- **Two-Engine Home Recommendation System** (`RecommendationSource`, `HomeSourcePolicy`):
+  - **Guest mode (`SATURN_GUEST`):** Keeps SATURN's on-device `SaturnRecommendationBrain` engine and official-audio filtering unchanged.
+  - **Connected YouTube Music mode (`YOUTUBE_MUSIC`):** Uses YouTube Music directly as the sole source for Hero/Top Picks, Quick Picks, Playlists/Mixes, Albums, and Artists without mixing or re-ranking with `SaturnRecommendationBrain`.
+  - **Mode-isolated caching & instant switching:** Mode-tagged memory/disk snapshots (`5 min` TTL signed-in, `10 min` guest), immediate cache clear on sign-in/sign-out, cooldown-gated `ON_RESUME` refresh (`3 min`), and honest `YOUTUBE_MUSIC_CACHED` outage fallback notice.
+  - **Account Library Sync:** Added **Sync Account Library** in Settings to merge liked songs, playlists, saved albums, and saved artists without touching local playlists.
+  - *Note:* Live signed-in YouTube Music account behaviour has not yet been independently verified without a real Google account login.
+- **Automatic Startup Update Dialog** (`UpdateAvailableDialog`): AMOLED popup on Home when a newer release exists, with Download Update, Later (persisted per version), 24h Remind Me snooze, inline download progress, and SHA-256 verification.
+- **Storage-Aware Cache Policy** (`StorageAwareCachePolicy`): Scales LRU disk cache ceiling with free device storage and cleans stale `.part`/`.tmp` files safely.
+- **Extensible Provider Abstraction** (`MusicProviderRegistry`): Clean `GUEST` / `YOUTUBE_MUSIC` provider switching with `SPOTIFY` reserved (unimplemented).
+- **Unit Test Coverage:** Added `HomeRecommendationSourceTest` and `SaturnV101Test` plus startup prompt tests (`27/27` passing).
+
+### Fixed & Optimized
+- Fixed crossfade occasionally pausing the incoming song by releasing outgoing audio focus prior to starting incoming playback with post-swap resume guards.
+- Shortened buffering watchdog to `9 s` using live `player.isPlaying` and capped video resolution at `4 s`.
+- Reduced universal APK size by **−33.9%** (`13.91 MB → 9.20 MB`) via full-scope R8 shrinking, WebP conversion of 25 bundled drawables, Coil cache caps (`128 MB` disk / `20%` RAM), and removing unused `ktor-client-websockets`.
+- Added opt-in loopback-only staging update test configuration (`STAGING_UPDATE_URL` is empty in all production builds).
+
 ## [1.0.0] — Initial Public Release
 
 ### Added

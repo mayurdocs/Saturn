@@ -50,11 +50,15 @@ import androidx.compose.material3.pulltorefresh.PullToRefreshDefaults
 import androidx.compose.material3.pulltorefresh.rememberPullToRefreshState
 import androidx.compose.material3.ripple
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -110,6 +114,7 @@ fun HomeScreen(
     onToggleLike: (String) -> Unit,
     onSelectMood: (String) -> Unit = {},
     onRefresh: () -> Unit = {},
+    onAppResume: () -> Unit = {},
     onOpenSettings: () -> Unit,
     onOpenSearch: () -> Unit,
     onOpenLibrary: () -> Unit,
@@ -122,6 +127,17 @@ fun HomeScreen(
     val isDark = bgColor.luminance() < 0.5f
     val navBottom = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
     val pullState = rememberPullToRefreshState()
+    val lifecycleOwner = LocalLifecycleOwner.current
+
+    DisposableEffect(lifecycleOwner) {
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_RESUME) {
+                onAppResume()
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+    }
 
     PullToRefreshBox(
         isRefreshing = state.isRefreshing,
@@ -155,6 +171,20 @@ fun HomeScreen(
                     avatarUrl = state.userAvatarUrl,
                     onOpenProfileSettings = onOpenSettings,
                 )
+            }
+
+            state.sourceNotice?.takeIf { it.isNotBlank() }?.let { notice ->
+                item(key = "home-source-notice") {
+                    Text(
+                        text = notice,
+                        style = MaterialTheme.typography.labelMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.85f),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 20.dp)
+                            .padding(bottom = 10.dp),
+                    )
+                }
             }
 
         if (state.isLoading && !hasFeed) {

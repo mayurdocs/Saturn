@@ -16,6 +16,7 @@ import com.music.saturn.data.integration.HomeFeed
 import com.music.saturn.data.integration.Lyrics
 import com.music.saturn.data.integration.MetadataSearchResult
 import com.music.saturn.data.integration.MusicException
+import com.music.saturn.data.integration.RecommendationSource
 import com.music.saturn.data.integration.SyncedLyricLine
 import com.music.saturn.data.sample.SampleCatalog
 import com.music.saturn.domain.model.Album
@@ -29,6 +30,9 @@ import com.music.saturn.domain.repository.MusicRepository
 import com.music.saturn.domain.repository.PersistedPlayerState
 import com.music.saturn.domain.repository.RadioQueuePage
 import com.music.saturn.player.RepeatMode
+import com.music.saturn.provider.AccountSyncSummary
+import com.music.saturn.provider.ProviderKind
+import com.music.bitchord.data.innertube.Innertube
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.async
 import kotlinx.coroutines.coroutineScope
@@ -89,10 +93,34 @@ class BitChordMusicRepository(
     private var homeCache: HomeFeed? = null
 
     @Volatile
+    private var homeCacheSignedIn: Boolean = false
+
+    @Volatile
+    private var homeCacheAtMs: Long = 0L
+
+    @Volatile
     private var homeTasteSignature: String = ""
 
     private val moodCache = ConcurrentHashMap<String, HomeFeed>()
     private val homeChipParams = ConcurrentHashMap<String, String>()
+
+    fun isSignedInNow(): Boolean = !Innertube.cookie.isNullOrBlank()
+
+    /**
+     * Immediately clears mode-specific Home caches when the YouTube Music account connects or
+     * disconnects so Guest and signed-in recommendations can never mix.
+     */
+    fun onAccountSessionChanged() {
+        homeCache = null
+        homeCacheSignedIn = isSignedInNow()
+        homeCacheAtMs = 0L
+        homeTasteSignature = ""
+        moodCache.clear()
+        homeChipParams.clear()
+        _cachedHomeFeed.value = null
+        YtMusicRepository.invalidateHistoryCache()
+        runCatching { homeCacheFile?.delete() }
+    }
 
     override val catalog: List<Song> = SampleCatalog.songs
     override val albums: List<Album> = SampleCatalog.albums
@@ -103,12 +131,15 @@ class BitChordMusicRepository(
         runCatching { cachedDao.getAll() }.getOrNull()?.forEach { entity ->
             songCache[entity.id] = BitChordMappers.fromCachedEntity(entity)
         }
-        // Load last good HomeFeed snapshot from disk so cold start paints real content instantly!
+        // Load last good HomeFeed snapshot from disk ONLY if it matches the current account mode.
+        val signedIn = isSignedInNow()
         if (homeCache == null) {
-            loadHomeFeedSnapshot()?.let { snapshot ->
+            loadHomeFeedSnapshot(expectedSignedIn = signedIn)?.let { (snapshot, cachedAt) ->
                 rememberSongsInMemory(snapshot.heroSongs + snapshot.quickPicks)
                 homeCache = snapshot
-                moodCache["all"] = snapshot
+                homeCacheSignedIn = signedIn
+                homeCacheAtMs = cachedAt
+                moodCache[moodCacheKey("all", signedIn)] = snapshot
                 _cachedHomeFeed.value = snapshot
             }
         }
@@ -120,6 +151,9 @@ class BitChordMusicRepository(
 
     @Serializable
     private data class CachedHomeSnapshot(
+        val isSignedIn: Boolean = false,
+        val cachedAtMs: Long = 0L,
+        val source: String = RecommendationSource.SATURN_GUEST.name,
         val heroSongs: List<CachedSongDto> = emptyList(),
         val quickPicks: List<CachedSongDto> = emptyList(),
         val playlists: List<CachedPlaylistDto> = emptyList(),
@@ -172,10 +206,13 @@ class BitChordMusicRepository(
         val artworkUrl: String? = null,
     )
 
-    private fun saveHomeFeedSnapshot(feed: HomeFeed) {
+    private fun saveHomeFeedSnapshot(feed: HomeFeed, isSignedIn: Boolean, cachedAtMs: Long) {
         val file = homeCacheFile ?: return
         runCatching {
             val dto = CachedHomeSnapshot(
+                isSignedIn = isSignedIn,
+                cachedAtMs = cachedAtMs,
+                source = feed.source.name,
                 heroSongs = feed.heroSongs.take(20).map { s ->
                     CachedSongDto(
                         id = s.id, title = s.title, artistId = s.artistId, artistName = s.artistName,
@@ -215,13 +252,19 @@ class BitChordMusicRepository(
         }
     }
 
-    private fun loadHomeFeedSnapshot(): HomeFeed? {
+    private fun loadHomeFeedSnapshot(expectedSignedIn: Boolean): Pair<HomeFeed, Long>? {
         val file = homeCacheFile ?: return null
         if (!file.exists()) return null
         return runCatching {
             val dto = json.decodeFromString<CachedHomeSnapshot>(file.readText())
+            if (!HomeSourcePolicy.shouldLoadSnapshotForMode(dto.isSignedIn, expectedSignedIn)) return null
             if (dto.heroSongs.isEmpty() && dto.quickPicks.isEmpty()) return null
-            HomeFeed(
+            val restoredSource = if (expectedSignedIn) {
+                RecommendationSource.YOUTUBE_MUSIC
+            } else {
+                RecommendationSource.SATURN_GUEST
+            }
+            val feed = HomeFeed(
                 heroSongs = dto.heroSongs.map { s ->
                     Song(
                         id = s.id, title = s.title, artistId = s.artistId, artistName = s.artistName,
@@ -262,9 +305,14 @@ class BitChordMusicRepository(
                         songIds = emptyList(), artworkUrl = ar.artworkUrl,
                     )
                 },
+                source = restoredSource,
             )
+            feed to dto.cachedAtMs
         }.getOrNull()
     }
+
+    private fun moodCacheKey(moodKey: String, isSignedIn: Boolean): String =
+        if (isSignedIn) "yt:$moodKey" else "guest:$moodKey"
 
     // ---------------------------------------------------------------- local flows
 
@@ -417,36 +465,204 @@ class BitChordMusicRepository(
     // ---------------------------------------------------------------- live BitChord metadata
 
     override suspend fun homeFeed(forceRefresh: Boolean): HomeFeed {
+        val signedIn = isSignedInNow()
         if (forceRefresh) {
-            brain?.advanceRefreshEpoch()
+            if (!signedIn) brain?.advanceRefreshEpoch()
+            YtMusicRepository.invalidateHistoryCache()
         }
-        val currentSignature = computeListeningSignature()
-        if (!forceRefresh && homeCache != null && currentSignature == homeTasteSignature) {
-            return homeCache!!
+        val now = System.currentTimeMillis()
+        val currentSignature = if (signedIn) "yt" else computeListeningSignature()
+        val cached = homeCache
+        if (HomeSourcePolicy.shouldUseCachedHome(
+                hasCachedFeed = cached != null,
+                cachedIsSignedIn = homeCacheSignedIn,
+                currentlySignedIn = signedIn,
+                cachedSignature = homeTasteSignature,
+                currentSignature = currentSignature,
+                cachedAtMs = homeCacheAtMs,
+                nowMs = now,
+                forceRefresh = forceRefresh,
+                cachedIsFallback = cached?.source == RecommendationSource.YOUTUBE_MUSIC_CACHED,
+            )
+        ) {
+            return cached!!
         }
         return homeMutex.withLock {
-            val sig = computeListeningSignature()
-            if (!forceRefresh && homeCache != null && sig == homeTasteSignature) {
-                return@withLock homeCache!!
+            val lockedSignedIn = isSignedInNow()
+            val lockedNow = System.currentTimeMillis()
+            val sig = if (lockedSignedIn) "yt" else computeListeningSignature()
+            val lockedCached = homeCache
+            if (HomeSourcePolicy.shouldUseCachedHome(
+                    hasCachedFeed = lockedCached != null,
+                    cachedIsSignedIn = homeCacheSignedIn,
+                    currentlySignedIn = lockedSignedIn,
+                    cachedSignature = homeTasteSignature,
+                    currentSignature = sig,
+                    cachedAtMs = homeCacheAtMs,
+                    nowMs = lockedNow,
+                    forceRefresh = forceRefresh,
+                    cachedIsFallback = lockedCached?.source == RecommendationSource.YOUTUBE_MUSIC_CACHED,
+                )
+            ) {
+                return@withLock lockedCached!!
             }
-            val feed = loadHomeFeed(epoch = brain?.currentRefreshEpoch() ?: 0)
+            val feed = if (lockedSignedIn) {
+                loadConnectedYouTubeMusicHomeFeed()
+            } else {
+                loadGuestHomeFeed(epoch = brain?.currentRefreshEpoch() ?: 0)
+            }
             rememberSongs(feed.heroSongs + feed.quickPicks)
             homeTasteSignature = sig
             homeCache = feed
-            moodCache["all"] = feed
+            homeCacheSignedIn = lockedSignedIn
+            homeCacheAtMs = System.currentTimeMillis()
+            moodCache[moodCacheKey("all", lockedSignedIn)] = feed
             _cachedHomeFeed.value = feed
-            saveHomeFeedSnapshot(feed)
+            if (feed.source != RecommendationSource.YOUTUBE_MUSIC_CACHED) {
+                saveHomeFeedSnapshot(feed, isSignedIn = lockedSignedIn, cachedAtMs = homeCacheAtMs)
+            }
             feed
+        }
+    }
+
+    /**
+     * Syncs the signed-in YouTube Music account's liked songs, accessible playlists, and listening
+     * history into local caches without overwriting or deleting user-created playlists/history.
+     * Gracefully falls back to Guest mode if not signed in or if any account API call fails.
+     */
+    suspend fun syncAccountLibrary(): AccountSyncSummary = coroutineScope {
+        if (Innertube.cookie.isNullOrBlank()) {
+            return@coroutineScope AccountSyncSummary(
+                provider = ProviderKind.GUEST,
+                usedFallbackToGuest = true,
+                message = "Not signed in — using Guest recommendations.",
+            )
+        }
+        try {
+            val libJob = async { withTimeoutOrNull(10_000) { YtMusicRepository.library().getOrNull() } }
+            val plJob = async { withTimeoutOrNull(10_000) { YtMusicRepository.libraryPlaylists().getOrNull() } }
+            val histJob = async { withTimeoutOrNull(9_000) { YtMusicRepository.history().getOrNull() } }
+
+            val libPage = libJob.await()
+            val ytPlaylists = plJob.await().orEmpty()
+            val ytHistory = histJob.await().orEmpty()
+
+            if (libPage == null && ytPlaylists.isEmpty() && ytHistory.isEmpty()) {
+                return@coroutineScope AccountSyncSummary(
+                    provider = ProviderKind.YOUTUBE_MUSIC,
+                    usedFallbackToGuest = true,
+                    message = "Account sync unavailable right now — showing Guest discovery.",
+                )
+            }
+
+            // 1) Merge liked songs without deleting local likes.
+            val likedMapped = libPage?.likedSongs.orEmpty()
+                .mapNotNull { BitChordMappers.toSaturnSong(it) }
+            if (likedMapped.isNotEmpty()) {
+                rememberSongs(likedMapped)
+                val now = System.currentTimeMillis()
+                likedMapped.forEachIndexed { idx, s ->
+                    if (!likedDao.exists(s.id)) {
+                        runCatching { likedDao.insert(LikedSongEntity(s.id, now - idx)) }
+                    }
+                }
+            }
+
+            // 2) Merge accessible YouTube Music playlists into saved library (never touching local uplay:* playlists).
+            val nowPl = System.currentTimeMillis()
+            val playlistEntities = ytPlaylists.mapIndexedNotNull { idx, item ->
+                val bid = item.browseId?.takeIf { it.isNotBlank() && !it.startsWith("uplay:") } ?: return@mapIndexedNotNull null
+                val title = item.title.trim().takeIf { it.isNotBlank() } ?: return@mapIndexedNotNull null
+                LibraryItemEntity(
+                    itemKey = "playlist:$bid",
+                    type = "playlist",
+                    itemId = bid,
+                    title = title,
+                    subtitle = item.subtitle.ifBlank { "YouTube Music playlist" },
+                    description = "YouTube Music",
+                    artworkUrl = item.thumbnailUrl,
+                    addedAt = nowPl - idx,
+                )
+            }
+            if (playlistEntities.isNotEmpty()) {
+                runCatching { libraryDao.upsertAll(playlistEntities) }
+            }
+            val plCount = playlistEntities.size
+
+            // 2b) Also merge accessible saved albums & artists from the account library page.
+            val shelfEntities = libPage?.shelves.orEmpty().flatMap { shelf ->
+                shelf.items.mapIndexedNotNull { idx, item ->
+                    val bid = item.browseId?.takeIf { it.isNotBlank() && !it.startsWith("FE") }
+                        ?: return@mapIndexedNotNull null
+                    val title = item.title.trim().takeIf { it.isNotBlank() } ?: return@mapIndexedNotNull null
+                    when {
+                        bid.startsWith("UC") -> LibraryItemEntity(
+                            itemKey = "artist:$bid",
+                            type = "artist",
+                            itemId = bid,
+                            title = title,
+                            subtitle = item.subtitle.ifBlank { "Artist" },
+                            description = "YouTube Music",
+                            artworkUrl = item.thumbnailUrl,
+                            addedAt = nowPl - idx,
+                        )
+                        bid.startsWith("MPRE") -> LibraryItemEntity(
+                            itemKey = "album:$bid",
+                            type = "album",
+                            itemId = bid,
+                            title = title,
+                            subtitle = item.subtitle.ifBlank { "Album" },
+                            description = "YouTube Music",
+                            artworkUrl = item.thumbnailUrl,
+                            addedAt = nowPl - idx,
+                        )
+                        else -> null
+                    }
+                }
+            }.distinctBy { it.itemKey }
+            if (shelfEntities.isNotEmpty()) {
+                runCatching { libraryDao.upsertAll(shelfEntities) }
+            }
+
+            // 3) Seed listening history into local recommendation brain.
+            val histMapped = ytHistory.mapNotNull { BitChordMappers.toSaturnSong(it) }
+            if (histMapped.isNotEmpty()) {
+                rememberSongs(histMapped)
+                brain?.seedFromHistory(histMapped)
+            }
+
+            AccountSyncSummary(
+                provider = ProviderKind.YOUTUBE_MUSIC,
+                likedSongsSynced = likedMapped.size,
+                playlistsSynced = plCount,
+                historySynced = histMapped.size,
+                usedFallbackToGuest = false,
+                message = "Synced ${likedMapped.size} likes, $plCount playlists",
+            )
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Throwable) {
+            AccountSyncSummary(
+                provider = ProviderKind.YOUTUBE_MUSIC,
+                usedFallbackToGuest = true,
+                message = "Sync failed — continuing with local & Guest library.",
+            )
         }
     }
 
     override suspend fun homeFeedForMood(mood: String, forceRefresh: Boolean): HomeFeed {
         val key = mood.trim().lowercase()
         if (key.isEmpty() || key == "all") return homeFeed(forceRefresh)
-        brain?.recordMoodSelected(mood)
-        if (forceRefresh) brain?.advanceRefreshEpoch()
+        val signedIn = isSignedInNow()
+        val cacheKey = moodCacheKey(key, signedIn)
+        if (!signedIn) {
+            brain?.recordMoodSelected(mood)
+            if (forceRefresh) brain?.advanceRefreshEpoch()
+        } else if (forceRefresh) {
+            YtMusicRepository.invalidateHistoryCache()
+        }
         if (!forceRefresh) {
-            moodCache[key]?.let { return it }
+            moodCache[cacheKey]?.let { return it }
         }
         val feed = coroutineScope {
             // 1) Try YouTube Music's real Home mood chip params first!
@@ -470,23 +686,25 @@ class BitChordMusicRepository(
                 if (shelf.layout == ShelfLayout.VIDEO || isVideoShelfTitle(titleLower)) return@forEach
                 val isQuick = shelf.layout == ShelfLayout.LIST || titleLower.contains("quick pick")
                 shelf.items.forEach { item ->
-                    if (item.isVideo || hasVideoMarker(item.title) || isVideoSubtitle(item.subtitle)) return@forEach
+                    if (item.isVideo || (!signedIn && (hasVideoMarker(item.title) || isVideoSubtitle(item.subtitle)))) return@forEach
                     when {
-                        item.videoId != null && isOfficialAudioShelfItem(item) -> {
-                            BitChordMappers.shelfItemToSong(item)?.takeIf { isOfficialAudioSong(it) }?.let { s ->
-                                if (isQuick) quickPicks.putIfAbsent(s.id, s) else heroSongs.putIfAbsent(s.id, s)
-                            }
+                        item.videoId != null && (signedIn || isOfficialAudioShelfItem(item)) -> {
+                            BitChordMappers.shelfItemToSong(item)
+                                ?.takeIf { signedIn || isOfficialAudioSong(it) }
+                                ?.let { s ->
+                                    if (isQuick) quickPicks.putIfAbsent(s.id, s) else heroSongs.putIfAbsent(s.id, s)
+                                }
                         }
-                        item.browseId?.startsWith("UC") == true && isOfficialAudioHost(item.thumbnailUrl) -> {
+                        item.browseId?.startsWith("UC") == true && (signedIn || isOfficialAudioHost(item.thumbnailUrl)) -> {
                             BitChordMappers.shelfItemToArtist(item)?.let { artists.putIfAbsent(it.id, it) }
                         }
                         item.browseId?.startsWith("MPRE") == true || titleLower.contains("album") -> {
-                            if (isOfficialAudioHost(item.thumbnailUrl)) {
+                            if (signedIn || isOfficialAudioHost(item.thumbnailUrl)) {
                                 BitChordMappers.shelfItemToAlbum(item)?.let { albums.putIfAbsent(it.id, it) }
                             }
                         }
                         item.browseId != null && !item.browseId.startsWith("FE") && !item.browseId.startsWith("MPSP") -> {
-                            if (isOfficialAudioHost(item.thumbnailUrl)) {
+                            if (signedIn || isOfficialAudioHost(item.thumbnailUrl)) {
                                 BitChordMappers.shelfItemToPlaylist(item)?.let { playlists.putIfAbsent(it.id, it) }
                             }
                         }
@@ -494,7 +712,26 @@ class BitChordMusicRepository(
                 }
             }
 
-            // 2) Always ensure rich mood-matched official audio songs + playlists even when chip params are absent.
+            if (signedIn) {
+                // Connected mode: preserve YouTube Music's exact mood chip ordering (no Saturn brain mixing).
+                val result = HomeFeed(
+                    heroSongs = heroSongs.values.toList(),
+                    quickPicks = quickPicks.values.toList().ifEmpty { heroSongs.values.toList() },
+                    playlists = playlists.values.toList(),
+                    albums = albums.values.toList(),
+                    artists = artists.values.toList().ifEmpty {
+                        if (homeCacheSignedIn) homeCache?.artists.orEmpty() else emptyList()
+                    },
+                    source = if (chipFeed != null) RecommendationSource.YOUTUBE_MUSIC else RecommendationSource.YOUTUBE_MUSIC_CACHED,
+                    notice = if (chipFeed == null) {
+                        "This mood filter isn't available from YouTube Music right now."
+                    } else null,
+                )
+                rememberSongs(result.heroSongs + result.quickPicks)
+                return@coroutineScope result
+            }
+
+            // 2) Guest mode: ensure rich mood-matched official audio songs + playlists even when chip params are absent.
             if (heroSongs.size < 10 || quickPicks.size < 8 || playlists.size < 4) {
                 val query = "$mood music hits"
                 val songsJob = async {
@@ -548,13 +785,16 @@ class BitChordMusicRepository(
                 quickPicks = rankedQuick,
                 playlists = playlists.values.toList(),
                 albums = albums.values.toList(),
-                artists = artists.values.toList().ifEmpty { homeCache?.artists.orEmpty() },
+                artists = artists.values.toList().ifEmpty {
+                    if (!homeCacheSignedIn) homeCache?.artists.orEmpty() else emptyList()
+                },
+                source = RecommendationSource.SATURN_GUEST,
             )
             rememberSongs(result.heroSongs + result.quickPicks)
             result
         }
         if (feed.heroSongs.isNotEmpty() || feed.quickPicks.isNotEmpty()) {
-            moodCache[key] = feed
+            moodCache[cacheKey] = feed
         }
         return feed
     }
@@ -568,7 +808,138 @@ class BitChordMusicRepository(
         return (recentIds + "|" + likedIds).joinToString(",")
     }
 
-    private suspend fun loadHomeFeed(epoch: Int = 0): HomeFeed = coroutineScope {
+    /**
+     * Connected YouTube Music engine: populates every recommendation-driven Home section directly
+     * from the authenticated account's YouTube Music feed without mixing or re-ranking with
+     * [SaturnRecommendationBrain].
+     */
+    private suspend fun loadConnectedYouTubeMusicHomeFeed(): HomeFeed = coroutineScope {
+        val homeJob = async { withTimeoutOrNull(10_000) { YtMusicRepository.home().getOrNull() } }
+        val recentJob = async { withTimeoutOrNull(8_000) { YtMusicRepository.homeRecentlyPlayed().getOrNull() } }
+        val newReleasesJob = async {
+            withTimeoutOrNull(8_000) { YtMusicRepository.homeSupplement("FEmusic_new_releases").getOrNull().orEmpty() }
+                .orEmpty()
+        }
+        val exploreJob = async {
+            withTimeoutOrNull(8_000) { YtMusicRepository.homeSupplement("FEmusic_explore").getOrNull().orEmpty() }
+                .orEmpty()
+        }
+
+        val home = homeJob.await()
+        val recentShelf = recentJob.await()
+        val supplementShelves = newReleasesJob.await() + exploreJob.await()
+
+        // If the primary personalized Home endpoint failed, keep cached signed-in recommendations
+        // with an honest notice — never silently substitute Guest recommendations.
+        if (home == null) {
+            val cachedSignedIn = homeCache?.takeIf { homeCacheSignedIn }
+                ?: loadHomeFeedSnapshot(expectedSignedIn = true)?.first
+            if (cachedSignedIn != null) {
+                return@coroutineScope cachedSignedIn.copy(
+                    source = RecommendationSource.YOUTUBE_MUSIC_CACHED,
+                    notice = "YouTube Music is temporarily unavailable. Showing your saved recommendations.",
+                )
+            }
+            if (recentShelf != null) {
+                val recentSongs = recentShelf.items.mapNotNull { BitChordMappers.shelfItemToSong(it) }
+                if (recentSongs.isNotEmpty()) {
+                    return@coroutineScope HomeFeed(
+                        heroSongs = recentSongs.take(20),
+                        quickPicks = recentSongs.take(25),
+                        source = RecommendationSource.YOUTUBE_MUSIC_CACHED,
+                        notice = "YouTube Music recommendations are temporarily unavailable. Showing your recent listening.",
+                    )
+                }
+            }
+            throw MusicException("Couldn't reach YouTube Music recommendations right now. Check your connection or reconnect your account.")
+        }
+
+        home.chips.forEach { chip ->
+            if (chip.title.isNotBlank() && chip.params.isNotBlank()) {
+                homeChipParams[chip.title.lowercase()] = chip.params
+            }
+        }
+
+        // Fetch one continuation page when available so Quick Picks, mixes, albums, and artists are rich.
+        val moreShelves = home.continuation?.takeIf { it.isNotBlank() }?.let { token ->
+            withTimeoutOrNull(7_000) { YtMusicRepository.moreHome(token).getOrNull()?.shelves.orEmpty() }
+                .orEmpty()
+        }.orEmpty()
+
+        val accountShelves = home.shelves + moreShelves
+        val allShelves = listOfNotNull(recentShelf) + accountShelves + supplementShelves
+
+        // Quick Picks directly from YouTube Music's own helper & order (no Saturn brain).
+        val quickPickSongs = LinkedHashMap<String, Song>()
+        YtMusicRepository.quickPicksFromHome(accountShelves, excludeSongIds = emptySet())
+            .mapNotNull { BitChordMappers.toSaturnSong(it) }
+            .forEach { quickPickSongs.putIfAbsent(it.id, it) }
+
+        val heroSongs = LinkedHashMap<String, Song>()
+        val playlists = LinkedHashMap<String, Playlist>()
+        val albums = LinkedHashMap<String, Album>()
+        val artists = LinkedHashMap<String, Artist>()
+
+        allShelves.forEach { shelf ->
+            val titleLower = shelf.title.lowercase()
+            if (shelf.layout == ShelfLayout.VIDEO || isVideoShelfTitle(titleLower)) return@forEach
+            val isQuickShelf = shelf.layout == ShelfLayout.LIST || titleLower.contains("quick pick")
+            shelf.items.forEach { item ->
+                if (item.isVideo) return@forEach
+                when {
+                    item.videoId != null -> {
+                        val s = BitChordMappers.shelfItemToSong(item) ?: return@forEach
+                        if (isQuickShelf) {
+                            quickPickSongs.putIfAbsent(s.id, s)
+                        } else {
+                            heroSongs.putIfAbsent(s.id, s)
+                        }
+                    }
+                    item.browseId?.startsWith("UC") == true -> {
+                        BitChordMappers.shelfItemToArtist(item)?.let { artists.putIfAbsent(it.id, it) }
+                    }
+                    item.browseId?.startsWith("MPRE") == true || titleLower.contains("album") || titleLower.contains("release") -> {
+                        BitChordMappers.shelfItemToAlbum(item)?.let { albums.putIfAbsent(it.id, it) }
+                    }
+                    item.browseId != null && !item.browseId.startsWith("MPSP") && !item.browseId.startsWith("FE") -> {
+                        BitChordMappers.shelfItemToPlaylist(item)?.let { playlists.putIfAbsent(it.id, it) }
+                    }
+                }
+            }
+        }
+
+        val finalHero = heroSongs.values.toList()
+            .ifEmpty { quickPickSongs.values.toList() }
+            .take(20)
+        val finalQuick = quickPickSongs.values.toList()
+            .ifEmpty { finalHero }
+            .take(25)
+
+        if (finalHero.isEmpty() && finalQuick.isEmpty() && playlists.isEmpty() && albums.isEmpty() && artists.isEmpty()) {
+            val cachedSignedIn = homeCache?.takeIf { homeCacheSignedIn }
+                ?: loadHomeFeedSnapshot(expectedSignedIn = true)?.first
+            if (cachedSignedIn != null) {
+                return@coroutineScope cachedSignedIn.copy(
+                    source = RecommendationSource.YOUTUBE_MUSIC_CACHED,
+                    notice = "YouTube Music returned no recommendations right now. Showing your saved feed.",
+                )
+            }
+            throw MusicException("No recommendations returned by YouTube Music yet. Pull to refresh or listen to a few tracks.")
+        }
+
+        HomeFeed(
+            heroSongs = finalHero,
+            quickPicks = finalQuick,
+            playlists = playlists.values.take(12),
+            albums = albums.values.take(12),
+            artists = artists.values.take(12),
+            source = RecommendationSource.YOUTUBE_MUSIC,
+            notice = null,
+        )
+    }
+
+    /** Guest engine: SATURN's own [SaturnRecommendationBrain] discovery feed (unchanged). */
+    private suspend fun loadGuestHomeFeed(epoch: Int = 0): HomeFeed = coroutineScope {
         // 1) Read user listening history + multi-signal brain profile (completions, skips, likes,
         //    playlist adds, searches, subscriptions, mood taps, time-of-day bucket & refresh epoch).
         val recentRows = runCatching { recentDao.getRecent() }.getOrDefault(emptyList())
@@ -800,6 +1171,7 @@ class BitChordMusicRepository(
             playlists = playlists.values.take(12),
             albums = finalAlbums,
             artists = finalArtists,
+            source = RecommendationSource.SATURN_GUEST,
         )
     }
 
@@ -1446,4 +1818,44 @@ class BitChordMusicRepository(
         fun isOfficialAudioSong(song: Song): Boolean =
             isOfficialAudioHost(song.artworkUrl) && !hasVideoMarker(song.title)
     }
+}
+
+/**
+ * Pure cache & source isolation policy for the two-engine Home recommendation system.
+ * Kept free of Android dependencies so it can be unit tested directly on the JVM.
+ */
+object HomeSourcePolicy {
+    const val SIGNED_IN_CACHE_TTL_MS: Long = 5L * 60L * 1000L
+    const val GUEST_CACHE_TTL_MS: Long = 10L * 60L * 1000L
+    const val RESUME_REFRESH_COOLDOWN_MS: Long = 3L * 60L * 1000L
+
+    fun shouldLoadSnapshotForMode(
+        snapshotIsSignedIn: Boolean,
+        currentlySignedIn: Boolean,
+    ): Boolean = snapshotIsSignedIn == currentlySignedIn
+
+    fun shouldUseCachedHome(
+        hasCachedFeed: Boolean,
+        cachedIsSignedIn: Boolean,
+        currentlySignedIn: Boolean,
+        cachedSignature: String,
+        currentSignature: String,
+        cachedAtMs: Long,
+        nowMs: Long,
+        forceRefresh: Boolean,
+        cachedIsFallback: Boolean = false,
+    ): Boolean {
+        if (forceRefresh || !hasCachedFeed) return false
+        if (cachedIsSignedIn != currentlySignedIn) return false
+        if (cachedIsFallback) return false
+        if (cachedSignature != currentSignature) return false
+        val ttl = if (currentlySignedIn) SIGNED_IN_CACHE_TTL_MS else GUEST_CACHE_TTL_MS
+        if (cachedAtMs <= 0L) return false
+        return (nowMs - cachedAtMs) in 0 until ttl
+    }
+
+    fun shouldRefreshOnResume(
+        lastRefreshAtMs: Long,
+        nowMs: Long,
+    ): Boolean = lastRefreshAtMs <= 0L || (nowMs - lastRefreshAtMs) >= RESUME_REFRESH_COOLDOWN_MS
 }

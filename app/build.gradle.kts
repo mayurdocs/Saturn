@@ -27,6 +27,11 @@ val hasReleaseSigning = !releaseStorePath.isNullOrBlank() &&
     !releaseKeyAlias.isNullOrBlank() &&
     !releaseKeyPassword.isNullOrBlank()
 
+val stagingUpdateUrl: String = (project.findProperty("saturnStagingUpdateUrl") as String?)?.trim().orEmpty()
+val safeStagingUpdateUrl: String = stagingUpdateUrl.replace("\\", "\\\\").replace("\"", "\\\"")
+val effectiveVersionName: String = (project.findProperty("saturnVersionName") as String?)?.trim()?.takeIf { it.isNotEmpty() } ?: "1.0.1"
+val effectiveVersionCode: Int = (project.findProperty("saturnVersionCode") as String?)?.trim()?.toIntOrNull() ?: 2
+
 android {
     namespace = "com.music.saturn"
     compileSdk {
@@ -37,8 +42,10 @@ android {
         applicationId = "com.music.saturn"
         minSdk = 26
         targetSdk = 37
-        versionCode = 1
-        versionName = "1.0.0"
+        versionCode = effectiveVersionCode
+        versionName = effectiveVersionName
+        // Empty in all normal/production builds; override only via -PsaturnStagingUpdateUrl=... for testing.
+        buildConfigField("String", "STAGING_UPDATE_URL", "\"$safeStagingUpdateUrl\"")
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
@@ -64,7 +71,7 @@ android {
             }
             optimization {
                 enable = true
-                packageScope = setOf("androidx.**", "kotlin.**", "kotlinx.**")
+                // Allow R8 full optimization & shrinking across app + all dependencies (keeps in rules.keep).
             }
         }
     }
@@ -118,7 +125,6 @@ dependencies {
     implementation(libs.okhttp)
     implementation(libs.ktor.client.core)
     implementation(libs.ktor.client.okhttp)
-    implementation(libs.ktor.client.websockets)
     implementation(libs.ktor.client.content.negotiation)
     implementation(libs.ktor.serialization.json)
     implementation(libs.kotlinx.serialization.json)

@@ -16,12 +16,23 @@ data class MetadataSearchResult(
     val songsContinuation: String? = null,
 )
 
+enum class RecommendationSource {
+    /** SATURN's own on-device recommendation brain (Guest mode). */
+    SATURN_GUEST,
+    /** Live personalized recommendations directly from the connected YouTube Music account. */
+    YOUTUBE_MUSIC,
+    /** Cached YouTube Music recommendations shown when account refresh is temporarily unavailable. */
+    YOUTUBE_MUSIC_CACHED,
+}
+
 data class HomeFeed(
     val heroSongs: List<Song> = emptyList(),
     val quickPicks: List<Song> = emptyList(),
     val playlists: List<Playlist> = emptyList(),
     val albums: List<Album> = emptyList(),
     val artists: List<Artist> = emptyList(),
+    val source: RecommendationSource = RecommendationSource.SATURN_GUEST,
+    val notice: String? = null,
 )
 
 /** One extracted audio stream candidate before quality selection. */

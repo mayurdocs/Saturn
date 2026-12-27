@@ -2,6 +2,7 @@ package com.music.saturn.backend
 
 import android.content.Context
 import android.net.Uri
+import android.os.StatFs
 import android.util.Log
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.database.StandaloneDatabaseProvider
@@ -49,12 +50,64 @@ class BitChordAudioCache(
     private val databaseProvider by lazy { StandaloneDatabaseProvider(appContext) }
     val cache: SimpleCache by lazy { SimpleCache(cacheDir, evictor, databaseProvider) }
 
-    /** Pre-warms SimpleCache off the main thread during app startup so cold launch stays instant. */
+    /** Pre-warms SimpleCache off the main thread and runs safe storage-aware LRU cleanup. */
     fun warmCacheAsync() {
         scope.launch {
-            runCatching { cache.cacheSpace }
+            runCatching {
+                applyStorageAwareLimit()
+                cleanupStaleTempFiles()
+                cache.cacheSpace
+            }
         }
     }
+
+    /**
+     * Adjusts the effective LRU disk ceiling according to available device storage so SATURN
+     * never exhausts phone storage or interferes with user playlists, likes, history, or settings.
+     */
+    fun applyStorageAwareLimit() {
+        val available = availableStorageBytes()
+        val effective = StorageAwareCachePolicy.computeEffectiveMaxBytes(
+            userMaxBytes = userMaxBytes,
+            availableDiskBytes = available,
+        )
+        evictor.maxBytes = effective
+        runCatching { evictor.applyNow(cache) }
+        if (BuildConfig.DEBUG) {
+            Log.d(
+                "SaturnPerf",
+                "cache_limit_applied user=${userMaxBytes / 1_048_576}MB " +
+                    "avail=${available / 1_048_576}MB eff=${effective / 1_048_576}MB",
+            )
+        }
+    }
+
+    fun availableStorageBytes(): Long = runCatching {
+        StatFs(cacheDir.absolutePath).availableBytes
+    }.getOrDefault(Long.MAX_VALUE)
+
+    /** Safely removes orphaned `.part` / `.tmp` download artifacts without touching user data. */
+    private fun cleanupStaleTempFiles() {
+        val cutoffMs = System.currentTimeMillis() - STALE_TEMP_AGE_MS
+        runCatching {
+            val updatesDir = File(appContext.cacheDir, "updates")
+            updatesDir.listFiles()?.forEach { f ->
+                if (f.isFile && (f.name.endsWith(".part") || f.name.endsWith(".tmp")) && f.lastModified() < cutoffMs) {
+                    runCatching { f.delete() }
+                }
+            }
+        }
+        runCatching {
+            appContext.filesDir.listFiles()?.forEach { f ->
+                if (f.isFile && f.name.endsWith(".tmp") && f.lastModified() < cutoffMs) {
+                    runCatching { f.delete() }
+                }
+            }
+        }
+    }
+
+    @Volatile
+    private var userMaxBytes: Long = maxBytes
 
     private val sharedHttpFactory = OkHttpDataSource.Factory(Http.client)
     private val audioDataSourceFactory: CacheDataSource.Factory by lazy { buildAudioFactory() }
@@ -243,12 +296,11 @@ class BitChordAudioCache(
 
     fun totalSizeBytes(): Long = runCatching { cache.cacheSpace }.getOrDefault(0L)
 
-    /** Dynamically adjusts the LRU ceiling and immediately reclaims space when lowered. */
+    /** Dynamically adjusts the LRU ceiling (bounded by free disk space) and immediately reclaims space. */
     fun setMaxBytes(maxBytes: Long) {
-        val clamped = maxBytes.coerceAtLeast(100L * 1024 * 1024)
-        evictor.maxBytes = clamped
+        userMaxBytes = maxBytes.coerceAtLeast(MIN_USER_CACHE_BYTES)
         scope.launch {
-            runCatching { evictor.applyNow(cache) }
+            runCatching { applyStorageAwareLimit() }
         }
     }
 
@@ -269,6 +321,8 @@ class BitChordAudioCache(
     companion object {
         private const val TAG = "Saturn-Cache"
         const val DEFAULT_MAX_BYTES = 1024L * 1024 * 1024 // 1 GB
+        private const val MIN_USER_CACHE_BYTES = 100L * 1024 * 1024 // 100 MB
+        private const val STALE_TEMP_AGE_MS = 6L * 60 * 60 * 1000L // 6 hours
         // Exact BitChord STREAM_CHUNK_BYTES (1 MB ranged reads — faster chunk arrival & weak-network recovery).
         const val CHUNK_BYTES = 1L * 1024 * 1024
         private const val FRAGMENT_BYTES = 2L * 1024 * 1024 // 2 MB disk commits (satisfies CacheDataSink min)
@@ -280,5 +334,29 @@ class BitChordAudioCache(
             "Origin" to "https://www.youtube.com",
             "Referer" to "https://www.youtube.com/",
         )
+    }
+}
+
+/** Pure storage-aware cache ceiling calculation (safe and unit-testable). */
+object StorageAwareCachePolicy {
+    const val LOW_CRITICAL_BYTES = 300L * 1024 * 1024   // < 300 MB free -> 64 MB cap
+    const val LOW_WARN_BYTES = 750L * 1024 * 1024       // < 750 MB free -> 128 MB cap
+    const val MODERATE_BYTES = 1_536L * 1024 * 1024     // < 1.5 GB free -> 256 MB cap
+
+    const val CAP_CRITICAL_BYTES = 64L * 1024 * 1024
+    const val CAP_WARN_BYTES = 128L * 1024 * 1024
+    const val CAP_MODERATE_BYTES = 256L * 1024 * 1024
+    const val MIN_CAP_BYTES = 64L * 1024 * 1024
+
+    fun computeEffectiveMaxBytes(userMaxBytes: Long, availableDiskBytes: Long): Long {
+        val safeUser = userMaxBytes.coerceAtLeast(MIN_CAP_BYTES)
+        if (availableDiskBytes <= 0L) return CAP_CRITICAL_BYTES
+        val storageCap = when {
+            availableDiskBytes < LOW_CRITICAL_BYTES -> CAP_CRITICAL_BYTES
+            availableDiskBytes < LOW_WARN_BYTES -> CAP_WARN_BYTES
+            availableDiskBytes < MODERATE_BYTES -> CAP_MODERATE_BYTES
+            else -> (availableDiskBytes / 3L).coerceAtLeast(CAP_MODERATE_BYTES)
+        }
+        return minOf(safeUser, storageCap).coerceAtLeast(MIN_CAP_BYTES)
     }
 }

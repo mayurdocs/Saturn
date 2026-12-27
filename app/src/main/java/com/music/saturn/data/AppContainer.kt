@@ -14,6 +14,8 @@ import com.music.saturn.backend.SubscribedArtistsStore
 import com.music.saturn.backend.UserPlaylistStore
 import com.music.saturn.domain.repository.MusicRepository
 import com.music.saturn.player.PlaybackEngine
+import com.music.saturn.provider.AccountSyncSummary
+import com.music.saturn.provider.MusicProviderRegistry
 import com.music.saturn.settings.DataStoreSettingsRepository
 import com.music.saturn.settings.SettingsRepository
 import com.music.saturn.updates.AppUpdateManager
@@ -51,6 +53,7 @@ class AppContainer(context: Context) {
         cacheDir = appContext.filesDir,
     )
     val musicRepository: MusicRepository = repositoryImpl
+    val providerRegistry = MusicProviderRegistry(repositoryImpl, accountStore)
     val settingsRepository: SettingsRepository = DataStoreSettingsRepository(appContext)
 
     val audioCache = BitChordAudioCache(appContext)
@@ -67,11 +70,26 @@ class AppContainer(context: Context) {
     init {
         applicationScope.launch {
             repositoryImpl.warmUp()
+            // Silently sync liked songs, playlists & history when a YouTube Music account is connected.
+            if (accountStore.account.value.isSignedIn) {
+                providerRegistry.onAccountChanged(true)
+                runCatching { providerRegistry.syncActiveAccount() }
+            }
         }
         // Pre-warm SimpleCache off the main thread so cold launch renders Frame 1 immediately.
         audioCache.warmCacheAsync()
         // Non-blocking, rate-limited background update check (once every 6 hours).
         updateManager.checkIfDue()
+    }
+
+    fun onAccountSessionChanged(isSignedIn: Boolean) {
+        repositoryImpl.onAccountSessionChanged()
+        providerRegistry.onAccountChanged(isSignedIn)
+    }
+
+    suspend fun syncAccountNow(): AccountSyncSummary {
+        providerRegistry.onAccountChanged(accountStore.account.value.isSignedIn)
+        return providerRegistry.syncActiveAccount()
     }
 
     fun totalCacheSizeBytes(): Long {

@@ -1267,7 +1267,7 @@ class BitChordMedia3Engine(
             }
 
             val video = if (keepVideo && _state.value.isVideoMode) {
-                runCatching { parallelVideoJob?.await() }.getOrNull()
+                runCatching { withTimeoutOrNull(4_000) { parallelVideoJob?.await() } }.getOrNull()
             } else {
                 parallelVideoJob?.cancel()
                 null
@@ -1875,12 +1875,13 @@ class BitChordMedia3Engine(
                 val pos = player.currentPosition.coerceAtLeast(0L)
                 val dur = player.duration.takeIf { it != C.TIME_UNSET && it > 0L } ?: s.durationMs
 
-                // Buffering watchdog: recover cleanly at the exact playback position after >12s stall.
-                if (st == Player.STATE_BUFFERING && !s.isPlaying && player.playWhenReady) {
+                // Buffering watchdog: recover cleanly at the exact playback position after >9s stall.
+                // Check live `player.isPlaying` (not stale UI flag) so stuck tracks never spin forever.
+                if (st == Player.STATE_BUFFERING && !player.isPlaying && player.playWhenReady) {
                     if (lastWatchdogPosMs != pos) {
                         lastWatchdogPosMs = pos
                         bufferingSinceMs = now
-                    } else if (bufferingSinceMs > 0L && now - bufferingSinceMs > 12_000L) {
+                    } else if (bufferingSinceMs > 0L && now - bufferingSinceMs > 9_000L) {
                         bufferingSinceMs = now
                         val videoId = curSong.videoId
                         if (videoId != null && retryCount < MAX_AUTO_RETRIES) {
@@ -2147,10 +2148,9 @@ class BitChordMedia3Engine(
 
                 outgoing.removeListener(playerListener)
                 outgoing.removeAnalyticsListener(analyticsListener)
-                // Hand audio focus over BEFORE stopping outgoing so outgoing never abandons focus under incoming!
+                // Release outgoing focus and stop outgoing FIRST so requesting focus on incoming
+                // never races with an active outgoing deck on OEM AudioFocusManager implementations!
                 outgoing.setAudioAttributes(mediaAudioAttributes, /* handleAudioFocus = */ false)
-                incoming.setAudioAttributes(mediaAudioAttributes, /* handleAudioFocus = */ true)
-
                 suppressPlayerCallbacks = true
                 try {
                     outgoing.playWhenReady = false
@@ -2167,7 +2167,10 @@ class BitChordMedia3Engine(
                 spatialAudioProcessor = incomingSpatial
                 spareSpatialProcessor = outgoingSpatial
                 wireSpatialCallbacks(incomingSpatial)
+                player.setAudioAttributes(mediaAudioAttributes, /* handleAudioFocus = */ true)
                 player.volume = baseVolume
+                player.playWhenReady = true
+                player.play()
                 player.addListener(playerListener)
                 player.addAnalyticsListener(analyticsListener)
 
@@ -2195,7 +2198,10 @@ class BitChordMedia3Engine(
                 isCrossfading = false
                 activeOutcomeSong = nextSong
                 activeOutcomeDurationMs = nextSong.durationSeconds * 1000L
+                bufferingSinceMs = SystemClock.elapsedRealtime()
+                lastWatchdogPosMs = -1L
 
+                val livePlaying = player.isPlaying || (player.playWhenReady && player.playbackState == Player.STATE_READY)
                 val fmt = initialFormatFor(nextUrl)
                 _state.update {
                     it.copy(
@@ -2205,14 +2211,29 @@ class BitChordMedia3Engine(
                             ?: (nextSong.durationSeconds * 1000L),
                         format = fmt,
                         error = null,
-                        isPlaying = true,
-                        isBuffering = false,
+                        isPlaying = livePlaying,
+                        isBuffering = player.playbackState == Player.STATE_BUFFERING,
                         isVideoLoading = false,
                         videoError = null,
                         crossfadeProgress = 0f,
                         crossfadeTargetSong = null,
                         lastCrossfadedSongId = nextSong.id,
                     )
+                }
+
+                // Post-swap guard: if an OEM focus handoff briefly pauses the promoted deck, resume immediately!
+                scope.launch {
+                    for (waitMs in longArrayOf(120L, 350L)) {
+                        delay(waitMs)
+                        if (newGen != generation || !pendingAutoPlay) return@launch
+                        if (!player.isPlaying && player.playbackState == Player.STATE_READY && player.playerError == null) {
+                            perfLog("crossfade_postswap_resume song=${nextSong.id} waitMs=$waitMs")
+                            player.volume = baseVolume
+                            player.playWhenReady = true
+                            player.play()
+                            _state.update { it.copy(isPlaying = true, isBuffering = false) }
+                        }
+                    }
                 }
                 perfLog("crossfade_done_swap reason=$reason song=${nextSong.id} gen=$newGen posMs=${player.currentPosition}")
                 nextSong.videoId?.let { applyLoudness(it) }

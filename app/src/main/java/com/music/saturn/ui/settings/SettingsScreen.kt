@@ -37,6 +37,7 @@ import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.Equalizer
 import androidx.compose.material.icons.rounded.Info
 import androidx.compose.material.icons.rounded.LightMode
+import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.RestartAlt
 import androidx.compose.material.icons.rounded.Speed
 import androidx.compose.material.icons.rounded.Storage
@@ -93,6 +94,9 @@ fun SettingsScreen(
     connectedAccount: ConnectedAccount = ConnectedAccount(),
     onOpenSignIn: () -> Unit = {},
     onSignOut: () -> Unit = {},
+    onSyncAccount: () -> Unit = {},
+    isSyncingAccount: Boolean = false,
+    syncStatusMessage: String? = null,
     onRetuneTaste: () -> Unit = {},
     onOpenReplay: () -> Unit = {},
     onOpenAbout: () -> Unit = {},
@@ -243,9 +247,9 @@ fun SettingsScreen(
                                 )
                                 Text(
                                     text = if (connectedAccount.isSignedIn) {
-                                        connectedAccount.handle.ifBlank { "Syncing your taste & history" }
+                                        syncStatusMessage ?: connectedAccount.handle.ifBlank { "Connected · YouTube Music" }
                                     } else {
-                                        "Sync likes & history for smarter mixes"
+                                        "Guest mode · Sign in to sync likes & playlists"
                                     },
                                     fontSize = 12.5.sp,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -264,6 +268,44 @@ fun SettingsScreen(
                                     tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.6f),
                                     modifier = Modifier.size(16.dp),
                                 )
+                            }
+                        }
+                        if (connectedAccount.isSignedIn) {
+                            HorizontalDivider(
+                                modifier = Modifier.padding(start = 58.dp),
+                                thickness = 0.5.dp,
+                                color = dividerColor,
+                            )
+                            val syncInteraction = remember { MutableInteractionSource() }
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .pressScale(syncInteraction, 0.985f)
+                                    .clickable(
+                                        enabled = !isSyncingAccount,
+                                        interactionSource = syncInteraction,
+                                        indication = ripple(),
+                                        role = Role.Button,
+                                        onClick = onSyncAccount,
+                                    )
+                                    .padding(horizontal = 16.dp, vertical = 14.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                SettingsIconBadge(icon = Icons.Rounded.Refresh, isDark = isDark)
+                                Spacer(Modifier.width(14.dp))
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(
+                                        text = if (isSyncingAccount) "Syncing Library…" else "Sync Account Library",
+                                        fontSize = 15.5.sp,
+                                        fontWeight = FontWeight.Medium,
+                                        color = MaterialTheme.colorScheme.onBackground,
+                                    )
+                                    Text(
+                                        text = "Refresh liked songs, playlists & listening history",
+                                        fontSize = 12.5.sp,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    )
+                                }
                             }
                         }
                         HorizontalDivider(

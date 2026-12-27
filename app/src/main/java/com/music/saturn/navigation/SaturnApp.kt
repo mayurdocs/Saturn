@@ -49,6 +49,7 @@ import com.music.saturn.ui.player.MiniPlayer
 import com.music.saturn.ui.player.SaveToPlaylistSheetContent
 import com.music.saturn.ui.player.SongActionsSheetContent
 import com.music.saturn.ui.settings.SettingsViewModel
+import com.music.saturn.ui.settings.UpdateAvailableDialog
 import com.music.saturn.ui.theme.DefaultAccent
 import com.music.saturn.ui.theme.LocalAmbientSurface
 import com.music.saturn.ui.theme.LocalDynamicAccent
@@ -76,6 +77,7 @@ fun SaturnApp() {
     val container = remember(context) { (context.applicationContext as SaturnApplication).container }
     val userProfile by container.accountStore.profile.collectAsStateWithLifecycle()
     val connectedAccount by container.accountStore.account.collectAsStateWithLifecycle()
+    val updateState by container.updateManager.state.collectAsStateWithLifecycle()
     val appScope = rememberCoroutineScope()
     var showSignInWebView by remember { mutableStateOf(false) }
     var contextMenuSong by remember { mutableStateOf<Song?>(null) }
@@ -158,7 +160,11 @@ fun SaturnApp() {
                     connectedAccount = connectedAccount,
                     onOpenSignIn = { showSignInWebView = true },
                     onSignOut = {
-                        appScope.launch { container.accountStore.signOut() }
+                        appScope.launch {
+                            container.accountStore.signOut()
+                            container.onAccountSessionChanged(false)
+                            runCatching { container.musicRepository.homeFeed(forceRefresh = true) }
+                        }
                     },
                     onRetuneTaste = {
                         appScope.launch { container.accountStore.reopenOnboarding() }
@@ -216,7 +222,8 @@ fun SaturnApp() {
                         showSignInWebView = false
                         appScope.launch {
                             container.accountStore.saveSignedInCookie(cookie)
-                            container.accountStore.syncAccountHistoryIntoBrain(container.recommendationBrain)
+                            container.onAccountSessionChanged(true)
+                            runCatching { container.syncAccountNow() }
                             runCatching { container.musicRepository.homeFeed(forceRefresh = true) }
                         }
                     },
@@ -346,6 +353,25 @@ fun SaturnApp() {
                     )
                 }
             }
+
+            // Automatic non-intrusive startup update dialog (Home only, never over Full Player or onboarding!).
+            val showUpdateModal = userProfile.hasCompletedOnboarding &&
+                currentRoute == Routes.HOME &&
+                !isExpanded &&
+                !showSignInWebView &&
+                updateState.showStartupPrompt &&
+                updateState.release != null
+            UpdateAvailableDialog(
+                visible = showUpdateModal,
+                state = updateState,
+                onDownloadUpdate = { container.updateManager.downloadUpdate() },
+                onCancelDownload = { container.updateManager.cancelDownload() },
+                onInstallUpdate = { container.updateManager.launchInstaller(context) },
+                onLater = { container.updateManager.dismissUpdateForCurrentVersion() },
+                onRemindLater = { container.updateManager.remindMeLater() },
+                onRetry = { container.updateManager.downloadUpdate() },
+                onCloseAfterError = { container.updateManager.hideStartupPromptTemporarily() },
+            )
 
             playlistPickerSong?.let { target ->
                 val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)

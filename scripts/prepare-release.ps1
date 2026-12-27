@@ -11,10 +11,10 @@ $ErrorActionPreference = "Stop"
 $root = Split-Path -Parent $PSScriptRoot
 Set-Location -LiteralPath $root
 
-$outDir = Join-Path $root "release-assets"
+$outDir = Join-Path $root "release-assets\v$Version"
 New-Item -ItemType Directory -Force -Path $outDir | Out-Null
 
-# Clear older APKs/checksums so stale unsigned/old builds never mix with the new release.
+# Clear only THIS version's folder so earlier releases (e.g. v1.0.0) are never overwritten or deleted!
 Get-ChildItem -LiteralPath $outDir -File -ErrorAction SilentlyContinue | Remove-Item -Force
 
 Write-Host "Building SATURN v$Version release APK..." -ForegroundColor Cyan

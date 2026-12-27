@@ -54,6 +54,7 @@ release-assets/
 # Profiling, crashes & local scratch logs
 hs_err_pid*.log
 replay_pid*.log
+scripts/.staging-server.pid
 build-log.txt
 build-out.txt
 build-output.txt
