@@ -1,9 +1,11 @@
 package com.music.saturn.ui.settings
 
+
 import android.content.Intent
 import android.net.Uri
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
@@ -27,10 +29,8 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.Bolt
-import androidx.compose.material.icons.rounded.ChevronRight
 import androidx.compose.material.icons.rounded.Lyrics
 import androidx.compose.material.icons.rounded.SurroundSound
-import androidx.compose.material.icons.rounded.SystemUpdate
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -66,14 +66,18 @@ import com.music.saturn.components.pressScale
 /** Dedicated Apple Music-style About screen showcasing Saturn's original logo and creator credits. */
 @Composable
 fun AboutScreen(
-    updateAvailable: Boolean = false,
-    onOpenUpdates: () -> Unit = {},
     onBack: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
     val isDark = MaterialTheme.colorScheme.background.luminance() < 0.5f
-    val groupedBg = if (isDark) Color(0xFF000000) else Color(0xFFF2F2F7)
-    val cardBg = if (isDark) Color(0xFF1C1C1E) else Color(0xFFFFFFFF)
+    val isDynamic = com.music.saturn.ui.theme.LocalDynamicThemeActive.current
+    val groupedBg = when {
+        isDynamic -> Color.Transparent
+        isDark -> MaterialTheme.colorScheme.background
+        else -> Color(0xFFF2F2F7)
+    }
+    val cardBg = if (isDark) MaterialTheme.colorScheme.surfaceContainer else Color(0xFFFFFFFF)
+    val cardBorder = if (isDark) Color.White.copy(alpha = 0.09f) else Color.Black.copy(alpha = 0.05f)
     val ink = MaterialTheme.colorScheme.onBackground
     val muted = MaterialTheme.colorScheme.onSurfaceVariant
     val divider = if (isDark) Color.White.copy(alpha = 0.08f) else Color.Black.copy(alpha = 0.08f)
@@ -188,99 +192,27 @@ fun AboutScreen(
                 }
             }
 
-            item(key = "about-updates") {
+            item(key = "about-app-info") {
                 StaggeredEntrance(index = 1) {
-                    AboutSectionHeader("VERSION & UPDATES")
-                    Column(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .clip(RoundedCornerShape(16.dp))
-                            .background(cardBg),
-                    ) {
-                        val updInteraction = remember { MutableInteractionSource() }
-                        Row(
+                    Column(modifier = Modifier.fillMaxWidth()) {
+                        AboutSectionHeader("APPLICATION")
+                        Column(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .clickable(
-                                    interactionSource = updInteraction,
-                                    indication = ripple(),
-                                    role = Role.Button,
-                                    onClick = onOpenUpdates,
-                                )
-                                .padding(horizontal = 16.dp, vertical = 13.dp),
-                            verticalAlignment = Alignment.CenterVertically,
+                                .clip(RoundedCornerShape(16.dp))
+                                .background(cardBg)
+                                .border(0.6.dp, cardBorder, RoundedCornerShape(16.dp)),
                         ) {
-                            Box(
-                                modifier = Modifier
-                                    .size(30.dp)
-                                    .clip(RoundedCornerShape(8.dp))
-                                    .background(if (isDark) Color.White.copy(alpha = 0.12f) else Color.Black.copy(alpha = 0.08f)),
-                                contentAlignment = Alignment.Center,
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Rounded.SystemUpdate,
-                                    contentDescription = null,
-                                    tint = ink,
-                                    modifier = Modifier.size(18.dp),
-                                )
-                            }
-                            Spacer(Modifier.width(14.dp))
-                            Column(modifier = Modifier.weight(1f)) {
-                                Text(
-                                    text = "Updates",
-                                    fontSize = 15.sp,
-                                    fontWeight = FontWeight.Medium,
-                                    color = ink,
-                                )
-                                Text(
-                                    text = if (updateAvailable) {
-                                        "A new version is available"
-                                    } else {
-                                        "v${BuildConfig.VERSION_NAME} · Check for updates"
-                                    },
-                                    fontSize = 12.5.sp,
-                                    color = if (updateAvailable) ink else muted,
-                                )
-                            }
-                            if (updateAvailable) {
-                                Box(
-                                    modifier = Modifier
-                                        .size(8.dp)
-                                        .clip(CircleShape)
-                                        .background(ink),
-                                )
-                                Spacer(Modifier.width(6.dp))
-                            }
-                            Icon(
-                                imageVector = Icons.Rounded.ChevronRight,
-                                contentDescription = null,
-                                tint = muted,
-                                modifier = Modifier.size(20.dp),
-                            )
+                            AboutInfoRow("App Name", "Saturn", ink, muted)
+                            HorizontalDivider(modifier = Modifier.padding(start = 16.dp), thickness = 0.5.dp, color = divider)
+                            AboutInfoRow("Version", "${BuildConfig.VERSION_NAME} (${BuildConfig.VERSION_CODE})", ink, muted)
+                            HorizontalDivider(modifier = Modifier.padding(start = 16.dp), thickness = 0.5.dp, color = divider)
+                            AboutInfoRow("Developer", "Mayur Mahajan", ink, muted)
+                            HorizontalDivider(modifier = Modifier.padding(start = 16.dp), thickness = 0.5.dp, color = divider)
+                            AboutInfoRow("Platform", "Android", ink, muted)
+                            HorizontalDivider(modifier = Modifier.padding(start = 16.dp), thickness = 0.5.dp, color = divider)
+                            AboutInfoRow("Audio Engine", "Media3 · Opus / AAC", ink, muted)
                         }
-                    }
-                }
-                Spacer(Modifier.height(24.dp))
-            }
-
-            item(key = "about-app-info") {
-                StaggeredEntrance(index = 2) {
-                    AboutSectionHeader("APPLICATION")
-                    Column(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .clip(RoundedCornerShape(16.dp))
-                            .background(cardBg),
-                    ) {
-                        AboutInfoRow("App Name", "Saturn", ink, muted)
-                        HorizontalDivider(modifier = Modifier.padding(start = 16.dp), thickness = 0.5.dp, color = divider)
-                        AboutInfoRow("Version", "${BuildConfig.VERSION_NAME} (${BuildConfig.VERSION_CODE})", ink, muted)
-                        HorizontalDivider(modifier = Modifier.padding(start = 16.dp), thickness = 0.5.dp, color = divider)
-                        AboutInfoRow("Developer", "Mayur Mahajan", ink, muted)
-                        HorizontalDivider(modifier = Modifier.padding(start = 16.dp), thickness = 0.5.dp, color = divider)
-                        AboutInfoRow("Platform", "Android", ink, muted)
-                        HorizontalDivider(modifier = Modifier.padding(start = 16.dp), thickness = 0.5.dp, color = divider)
-                        AboutInfoRow("Audio Engine", "Media3 · Opus / AAC", ink, muted)
                     }
                 }
                 Spacer(Modifier.height(24.dp))
@@ -288,48 +220,51 @@ fun AboutScreen(
 
             item(key = "about-highlights") {
                 StaggeredEntrance(index = 2) {
-                    AboutSectionHeader("HIGHLIGHTS")
-                    Column(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .clip(RoundedCornerShape(16.dp))
-                            .background(cardBg),
-                    ) {
-                        AboutFeatureRow(
-                            icon = Icons.Rounded.Bolt,
-                            title = "Fast Adaptive Streaming",
-                            subtitle = "Instant playback with smart preloading & ranged caching",
-                            isDark = isDark,
-                            ink = ink,
-                            muted = muted,
-                        )
-                        HorizontalDivider(modifier = Modifier.padding(start = 58.dp), thickness = 0.5.dp, color = divider)
-                        AboutFeatureRow(
-                            icon = Icons.Rounded.SurroundSound,
-                            title = "Spatial Audio & Crossfade",
-                            subtitle = "Immersive headphone soundstage and seamless transitions",
-                            isDark = isDark,
-                            ink = ink,
-                            muted = muted,
-                        )
-                        HorizontalDivider(modifier = Modifier.padding(start = 58.dp), thickness = 0.5.dp, color = divider)
-                        AboutFeatureRow(
-                            icon = Icons.Rounded.Lyrics,
-                            title = "Synced Lyrics",
-                            subtitle = "Time-aligned lyrics with smooth animations & translation",
-                            isDark = isDark,
-                            ink = ink,
-                            muted = muted,
-                        )
-                        HorizontalDivider(modifier = Modifier.padding(start = 58.dp), thickness = 0.5.dp, color = divider)
-                        AboutFeatureRow(
-                            icon = Icons.Rounded.AutoAwesome,
-                            title = "Personalized Discovery",
-                            subtitle = "Tailored home recommendations that learn from your listening",
-                            isDark = isDark,
-                            ink = ink,
-                            muted = muted,
-                        )
+                    Column(modifier = Modifier.fillMaxWidth()) {
+                        AboutSectionHeader("HIGHLIGHTS")
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(16.dp))
+                                .background(cardBg)
+                                .border(0.6.dp, cardBorder, RoundedCornerShape(16.dp)),
+                        ) {
+                            AboutFeatureRow(
+                                icon = Icons.Rounded.Bolt,
+                                title = "Fast Adaptive Streaming",
+                                subtitle = "Instant playback with smart preloading & ranged caching",
+                                isDark = isDark,
+                                ink = ink,
+                                muted = muted,
+                            )
+                            HorizontalDivider(modifier = Modifier.padding(start = 58.dp), thickness = 0.5.dp, color = divider)
+                            AboutFeatureRow(
+                                icon = Icons.Rounded.SurroundSound,
+                                title = "Spatial Audio & Crossfade",
+                                subtitle = "Immersive headphone soundstage and seamless transitions",
+                                isDark = isDark,
+                                ink = ink,
+                                muted = muted,
+                            )
+                            HorizontalDivider(modifier = Modifier.padding(start = 58.dp), thickness = 0.5.dp, color = divider)
+                            AboutFeatureRow(
+                                icon = Icons.Rounded.Lyrics,
+                                title = "Synced Lyrics",
+                                subtitle = "Time-aligned lyrics with smooth animations & translation",
+                                isDark = isDark,
+                                ink = ink,
+                                muted = muted,
+                            )
+                            HorizontalDivider(modifier = Modifier.padding(start = 58.dp), thickness = 0.5.dp, color = divider)
+                            AboutFeatureRow(
+                                icon = Icons.Rounded.AutoAwesome,
+                                title = "Personalized Discovery",
+                                subtitle = "Tailored home recommendations that learn from your listening",
+                                isDark = isDark,
+                                ink = ink,
+                                muted = muted,
+                            )
+                        }
                     }
                 }
                 Spacer(Modifier.height(28.dp))

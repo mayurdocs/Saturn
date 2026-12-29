@@ -8,7 +8,6 @@ import androidx.lifecycle.viewmodel.viewModelFactory
 import com.music.saturn.R
 import com.music.saturn.SaturnApplication
 import com.music.saturn.backend.BitChordMusicRepository
-import com.music.saturn.backend.HomeSourcePolicy
 import com.music.saturn.backend.SaturnRecommendationBrain
 import com.music.saturn.data.integration.HomeFeed
 import com.music.saturn.data.integration.RecommendationSource
@@ -77,13 +76,13 @@ class HomeViewModel(
     private val refreshing = MutableStateFlow(false)
     private val moodLoading = MutableStateFlow(false)
     private val error = MutableStateFlow<String?>(null)
-    private var lastTasteSignature: String? = null
     private var lastSignedInMode: Boolean? = null
-    private var lastResumeCheckAtMs: Long = 0L
     private var moodJob: kotlinx.coroutines.Job? = null
 
     init {
-        // Instantly paint last persisted HomeFeed snapshot only when it matches the live account mode.
+        // Instantly paint last persisted HomeFeed snapshot only on initial empty state
+        // and only when it matches the live account mode. Subsequent refreshes happen
+        // strictly on manual pull-to-refresh.
         val bcRepo = repository as? BitChordMusicRepository
         val initialSignedIn = accountStore?.account?.value?.isSignedIn
             ?: bcRepo?.isSignedInNow()
@@ -99,7 +98,7 @@ class HomeViewModel(
                         RecommendationSource.YOUTUBE_MUSIC_CACHED,
                         -> currentSignedIn
                     }
-                    if (modeMatches && feed.value == null && mood.value == "All") {
+                    if (modeMatches && mood.value == "All" && feed.value == null) {
                         feed.value = cached
                         loading.value = false
                     }
@@ -122,43 +121,17 @@ class HomeViewModel(
                             mood.value = "All"
                             feed.value = null
                             error.value = null
-                            lastTasteSignature = null
-                            lastResumeCheckAtMs = 0L
                             (repository as? BitChordMusicRepository)?.onAccountSessionChanged()
                             load(forceRefresh = true)
                         }
                     }
             }
         }
-
-        // Automatically refresh Home recommendations when listening activity or likes change.
-        viewModelScope.launch {
-            combine(
-                repository.recentlyPlayed(),
-                repository.likedSongs(),
-            ) { recents, liked ->
-                (recents.take(5).map { it.id } + "|" + liked.take(5).map { it.id }).joinToString(",")
-            }
-                .distinctUntilChanged()
-                .collect { sig ->
-                    if (lastTasteSignature == null) {
-                        lastTasteSignature = sig
-                    } else if (sig != lastTasteSignature && sig != "|") {
-                        lastTasteSignature = sig
-                        refreshPersonalized()
-                    }
-                }
-        }
     }
 
-    /** Called on Home ON_RESUME to refresh recommendations when the resume cooldown has elapsed. */
+    /** Home feed refreshes only when the user explicitly pulls to refresh. */
     fun onAppResume() {
-        val now = System.currentTimeMillis()
-        if (!HomeSourcePolicy.shouldRefreshOnResume(lastResumeCheckAtMs, now)) return
-        lastResumeCheckAtMs = now
-        if (mood.value == "All" && !loading.value && !refreshing.value) {
-            refreshPersonalized()
-        }
+        // Intentionally no-op: manual swipe-to-refresh controls Home feed updates.
     }
 
     fun retry() {
@@ -185,7 +158,6 @@ class HomeViewModel(
                 }
                 if (mood.value == currentMood) {
                     feed.value = result
-                    lastTasteSignature = brain?.tasteSignature()
                 }
             } catch (e: CancellationException) {
                 throw e
@@ -225,19 +197,6 @@ class HomeViewModel(
                 if (mood.value == targetMood) {
                     moodLoading.value = false
                 }
-            }
-        }
-    }
-
-    private fun refreshPersonalized() {
-        if (loading.value || mood.value != "All") return
-        viewModelScope.launch {
-            try {
-                feed.value = repository.homeFeed(forceRefresh = false)
-            } catch (e: CancellationException) {
-                throw e
-            } catch (_: Throwable) {
-                // Keep existing Home feed silently on background personalization refresh errors.
             }
         }
     }
@@ -300,14 +259,14 @@ class HomeViewModel(
         // preserves YouTube Music's own personalized recommendations verbatim.
         val officialRecents = recents.filter { BitChordMusicRepository.isOfficialAudioSong(it) }
         val hero = if (isConnectedSource) {
-            f?.heroSongs.orEmpty()
+            f.heroSongs
         } else {
             f?.heroSongs.orEmpty()
                 .filter { BitChordMusicRepository.isOfficialAudioSong(it) }
                 .ifEmpty { if (isLoading) officialRecents.take(12) else emptyList() }
         }
         val quick = if (isConnectedSource) {
-            f?.quickPicks.orEmpty()
+            f.quickPicks
         } else {
             f?.quickPicks.orEmpty()
                 .filter { BitChordMusicRepository.isOfficialAudioSong(it) }

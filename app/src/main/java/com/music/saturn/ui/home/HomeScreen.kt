@@ -1,5 +1,6 @@
 package com.music.saturn.ui.home
 
+
 import android.content.Context
 import android.graphics.Bitmap
 import androidx.compose.animation.animateColorAsState
@@ -123,8 +124,8 @@ fun HomeScreen(
     modifier: Modifier = Modifier,
 ) {
     val hasFeed = state.heroSongs.isNotEmpty() || state.quickPicks.isNotEmpty()
-    val bgColor = MaterialTheme.colorScheme.background
-    val isDark = bgColor.luminance() < 0.5f
+    val bgColor = if (com.music.saturn.ui.theme.LocalDynamicThemeActive.current) Color.Transparent else MaterialTheme.colorScheme.background
+    val isDark = MaterialTheme.colorScheme.background.luminance() < 0.5f
     val navBottom = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
     val pullState = rememberPullToRefreshState()
     val lifecycleOwner = LocalLifecycleOwner.current
@@ -150,7 +151,7 @@ fun HomeScreen(
             PullToRefreshDefaults.Indicator(
                 state = pullState,
                 isRefreshing = state.isRefreshing,
-                containerColor = if (isDark) Color(0xFF1C1C1E) else Color.White,
+                containerColor = if (isDark) MaterialTheme.colorScheme.surfaceContainer else Color.White,
                 color = MaterialTheme.colorScheme.onBackground,
                 modifier = Modifier
                     .align(Alignment.TopCenter)
@@ -169,7 +170,7 @@ fun HomeScreen(
                 AppleMusicListenNowHeader(
                     isDark = isDark,
                     avatarUrl = state.userAvatarUrl,
-                    onOpenProfileSettings = onOpenSettings,
+                    onOpenProfile = onOpenSettings,
                 )
             }
 
@@ -355,7 +356,7 @@ fun HomeScreen(
 private fun AppleMusicListenNowHeader(
     isDark: Boolean,
     avatarUrl: String?,
-    onOpenProfileSettings: () -> Unit,
+    onOpenProfile: () -> Unit,
 ) {
     val ink = MaterialTheme.colorScheme.onBackground
     val discBg = if (isDark) Color(0xFF2C2C2E) else Color(0xFFE9E9EE)
@@ -375,7 +376,7 @@ private fun AppleMusicListenNowHeader(
             modifier = Modifier.weight(1f),
         )
 
-        // Clean circular Profile icon (opens Settings & Account!).
+        // Clean circular Profile icon (opens dedicated Profile & Accounts screen).
         val profileInteraction = remember { MutableInteractionSource() }
         Box(
             modifier = Modifier
@@ -388,7 +389,7 @@ private fun AppleMusicListenNowHeader(
                     interactionSource = profileInteraction,
                     indication = ripple(bounded = true),
                     role = Role.Button,
-                    onClick = onOpenProfileSettings,
+                    onClick = onOpenProfile,
                 ),
             contentAlignment = Alignment.Center,
         ) {
@@ -396,7 +397,7 @@ private fun AppleMusicListenNowHeader(
                 SaturnArtwork(
                     artworkRes = R.drawable.art_cosmos,
                     artworkUrl = avatarUrl,
-                    contentDescription = "Profile & Settings",
+                    contentDescription = "Profile & Accounts",
                     shape = CircleShape,
                     artworkPx = CARD_ART_PX,
                     modifier = Modifier.fillMaxSize(),
@@ -404,7 +405,7 @@ private fun AppleMusicListenNowHeader(
             } else {
                 Icon(
                     imageVector = Icons.Rounded.Person,
-                    contentDescription = "Profile & Settings",
+                    contentDescription = "Profile & Accounts",
                     tint = ink.copy(alpha = 0.88f),
                     modifier = Modifier.size(21.dp),
                 )

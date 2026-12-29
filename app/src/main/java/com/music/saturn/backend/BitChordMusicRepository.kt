@@ -99,6 +99,12 @@ class BitChordMusicRepository(
     private var homeCacheAtMs: Long = 0L
 
     @Volatile
+    private var signedInRefreshEpoch: Int = 0
+
+    @Volatile
+    private var lastSignedInContinuation: String? = null
+
+    @Volatile
     private var homeTasteSignature: String = ""
 
     private val moodCache = ConcurrentHashMap<String, HomeFeed>()
@@ -118,6 +124,8 @@ class BitChordMusicRepository(
         moodCache.clear()
         homeChipParams.clear()
         _cachedHomeFeed.value = null
+        signedInRefreshEpoch = 0
+        lastSignedInContinuation = null
         YtMusicRepository.invalidateHistoryCache()
         runCatching { homeCacheFile?.delete() }
     }
@@ -467,7 +475,7 @@ class BitChordMusicRepository(
     override suspend fun homeFeed(forceRefresh: Boolean): HomeFeed {
         val signedIn = isSignedInNow()
         if (forceRefresh) {
-            if (!signedIn) brain?.advanceRefreshEpoch()
+            if (!signedIn) brain?.advanceRefreshEpoch() else signedInRefreshEpoch++
             YtMusicRepository.invalidateHistoryCache()
         }
         val now = System.currentTimeMillis()
@@ -507,7 +515,7 @@ class BitChordMusicRepository(
                 return@withLock lockedCached!!
             }
             val feed = if (lockedSignedIn) {
-                loadConnectedYouTubeMusicHomeFeed()
+                loadConnectedYouTubeMusicHomeFeed(forceRefresh = forceRefresh)
             } else {
                 loadGuestHomeFeed(epoch = brain?.currentRefreshEpoch() ?: 0)
             }
@@ -813,8 +821,12 @@ class BitChordMusicRepository(
      * from the authenticated account's YouTube Music feed without mixing or re-ranking with
      * [SaturnRecommendationBrain].
      */
-    private suspend fun loadConnectedYouTubeMusicHomeFeed(): HomeFeed = coroutineScope {
+    private suspend fun loadConnectedYouTubeMusicHomeFeed(forceRefresh: Boolean = false): HomeFeed = coroutineScope {
         val homeJob = async { withTimeoutOrNull(10_000) { YtMusicRepository.home().getOrNull() } }
+        val prevContinuation = if (forceRefresh) lastSignedInContinuation else null
+        val savedContinuationJob = prevContinuation?.let { token ->
+            async { withTimeoutOrNull(8_000) { YtMusicRepository.moreHome(token).getOrNull() } }
+        }
         val recentJob = async { withTimeoutOrNull(8_000) { YtMusicRepository.homeRecentlyPlayed().getOrNull() } }
         val newReleasesJob = async {
             withTimeoutOrNull(8_000) { YtMusicRepository.homeSupplement("FEmusic_new_releases").getOrNull().orEmpty() }
@@ -826,6 +838,7 @@ class BitChordMusicRepository(
         }
 
         val home = homeJob.await()
+        val savedContinuationFeed = savedContinuationJob?.await()
         val recentShelf = recentJob.await()
         val supplementShelves = newReleasesJob.await() + exploreJob.await()
 
@@ -860,13 +873,21 @@ class BitChordMusicRepository(
             }
         }
 
-        // Fetch one continuation page when available so Quick Picks, mixes, albums, and artists are rich.
-        val moreShelves = home.continuation?.takeIf { it.isNotBlank() }?.let { token ->
-            withTimeoutOrNull(7_000) { YtMusicRepository.moreHome(token).getOrNull()?.shelves.orEmpty() }
-                .orEmpty()
-        }.orEmpty()
+        // On pull-to-refresh, pull the next real YouTube Music continuation page so recommendations
+        // visibly advance into fresh account shelves rather than repeating the same first page.
+        val continuationFeed = savedContinuationFeed?.takeIf { it.shelves.isNotEmpty() }
+            ?: home.continuation?.takeIf { it.isNotBlank() }?.let { token ->
+                withTimeoutOrNull(7_000) { YtMusicRepository.moreHome(token).getOrNull() }
+            }
+        lastSignedInContinuation = continuationFeed?.continuation?.takeIf { it.isNotBlank() }
+            ?: home.continuation?.takeIf { it.isNotBlank() }
 
-        val accountShelves = home.shelves + moreShelves
+        val moreShelves = continuationFeed?.shelves.orEmpty()
+        val accountShelves = if (forceRefresh && moreShelves.isNotEmpty()) {
+            moreShelves + home.shelves
+        } else {
+            home.shelves + moreShelves
+        }
         val allShelves = listOfNotNull(recentShelf) + accountShelves + supplementShelves
 
         // Quick Picks directly from YouTube Music's own helper & order (no Saturn brain).
@@ -908,12 +929,19 @@ class BitChordMusicRepository(
             }
         }
 
-        val finalHero = heroSongs.values.toList()
-            .ifEmpty { quickPickSongs.values.toList() }
-            .take(20)
-        val finalQuick = quickPickSongs.values.toList()
-            .ifEmpty { finalHero }
-            .take(25)
+        val rawHero = heroSongs.values.toList().ifEmpty { quickPickSongs.values.toList() }
+        val rawQuick = quickPickSongs.values.toList().ifEmpty { rawHero }
+        // Rotate across the genuine YouTube Music pool on pull-to-refresh so Top Picks & Quick Picks
+        // visibly refresh every time (still 100% pure YouTube Music, never Guest brain).
+        val epoch = signedInRefreshEpoch
+        fun <T> rotateSlice(list: List<T>, limit: Int, step: Int): List<T> {
+            if (list.size <= 1 || epoch <= 0) return list.take(limit)
+            val offset = (epoch * step) % list.size
+            val rotated = list.drop(offset) + list.take(offset)
+            return rotated.take(limit)
+        }
+        val finalHero = rotateSlice(rawHero, limit = 20, step = 4)
+        val finalQuick = rotateSlice(rawQuick, limit = 25, step = 6)
 
         if (finalHero.isEmpty() && finalQuick.isEmpty() && playlists.isEmpty() && albums.isEmpty() && artists.isEmpty()) {
             val cachedSignedIn = homeCache?.takeIf { homeCacheSignedIn }
@@ -1391,7 +1419,7 @@ class BitChordMusicRepository(
         // Optionally expand top songs with a short timeout so we never block rendering.
         val expandedSongs = if (page.songs.size < 10 && page.moreSongsBrowseId != null) {
             withTimeoutOrNull(3_000) {
-                YtMusicRepository.browseSongs(page.moreSongsBrowseId!!).getOrNull()?.songs
+                YtMusicRepository.browseSongs(page.moreSongsBrowseId).getOrNull()?.songs
             }?.takeIf { it.isNotEmpty() } ?: page.songs
         } else {
             page.songs

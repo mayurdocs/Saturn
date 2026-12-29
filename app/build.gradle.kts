@@ -29,8 +29,8 @@ val hasReleaseSigning = !releaseStorePath.isNullOrBlank() &&
 
 val stagingUpdateUrl: String = (project.findProperty("saturnStagingUpdateUrl") as String?)?.trim().orEmpty()
 val safeStagingUpdateUrl: String = stagingUpdateUrl.replace("\\", "\\\\").replace("\"", "\\\"")
-val effectiveVersionName: String = (project.findProperty("saturnVersionName") as String?)?.trim()?.takeIf { it.isNotEmpty() } ?: "1.0.1"
-val effectiveVersionCode: Int = (project.findProperty("saturnVersionCode") as String?)?.trim()?.toIntOrNull() ?: 2
+val effectiveVersionName: String = (project.findProperty("saturnVersionName") as String?)?.trim()?.takeIf { it.isNotEmpty() } ?: "1.0.2"
+val effectiveVersionCode: Int = (project.findProperty("saturnVersionCode") as String?)?.trim()?.toIntOrNull() ?: 3
 
 android {
     namespace = "com.music.saturn"
@@ -65,6 +65,10 @@ android {
     }
 
     buildTypes {
+        debug {
+            applicationIdSuffix = ".debug"
+            versionNameSuffix = "-dev"
+        }
         release {
             if (hasReleaseSigning) {
                 signingConfig = signingConfigs.getByName("release")
@@ -116,6 +120,8 @@ dependencies {
     implementation(libs.androidx.datastore.preferences)
     implementation(libs.coil.compose)
     implementation(libs.coil.network.okhttp)
+    implementation(libs.haze)
+    implementation(libs.haze.blur)
 
     // BitChord backend: InnerTubeX + QuickJS + NewPipe + Ktor + Jsoup + Serialization
     implementation(libs.innertubex.android)

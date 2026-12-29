@@ -60,6 +60,8 @@ class PlayerViewModel(
     private val _isExpanded = MutableStateFlow(false)
     val isExpanded: StateFlow<Boolean> = _isExpanded.asStateFlow()
 
+    val sleepTimerMillisLeft: StateFlow<Long?> = engine.sleepTimerMillisLeft
+
     val sleepTimerMinutes: StateFlow<Int?> = engine.sleepTimerMillisLeft
         .map { millis -> millis?.let { ((it + 59_999L) / 60_000L).toInt().coerceAtLeast(1) } }
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), null)

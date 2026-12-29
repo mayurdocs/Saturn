@@ -1,9 +1,15 @@
 package com.music.saturn.ui.player
 
-import androidx.compose.foundation.BorderStroke
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.scaleOut
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -26,12 +32,34 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.Comment
 import androidx.compose.material.icons.rounded.Album
+import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.BluetoothAudio
+import androidx.compose.material.icons.rounded.CalendarToday
+import androidx.compose.material.icons.rounded.Category
 import androidx.compose.material.icons.rounded.Check
+import androidx.compose.material.icons.rounded.ChevronRight
+import androidx.compose.material.icons.rounded.CloudDone
+import androidx.compose.material.icons.rounded.CloudQueue
 import androidx.compose.material.icons.rounded.ContentCopy
+import androidx.compose.material.icons.rounded.Copyright
+import androidx.compose.material.icons.rounded.Equalizer
+import androidx.compose.material.icons.rounded.GraphicEq
+import androidx.compose.material.icons.rounded.Headphones
+import androidx.compose.material.icons.rounded.HighQuality
+import androidx.compose.material.icons.rounded.MusicNote
+import androidx.compose.material.icons.rounded.Numbers
 import androidx.compose.material.icons.rounded.Person
+import androidx.compose.material.icons.rounded.RecordVoiceOver
+import androidx.compose.material.icons.rounded.Schedule
 import androidx.compose.material.icons.rounded.Share
+import androidx.compose.material.icons.rounded.SpatialAudio
+import androidx.compose.material.icons.rounded.Speed
+import androidx.compose.material.icons.rounded.Stream
+import androidx.compose.material.icons.rounded.SurroundSound
+import androidx.compose.material.icons.rounded.Tag
 import androidx.compose.material.icons.rounded.ThumbUpOffAlt
+import androidx.compose.material.icons.rounded.Tune
+import androidx.compose.material.icons.rounded.Waves
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
@@ -47,6 +75,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.luminance
@@ -56,12 +85,12 @@ import androidx.compose.ui.input.nestedscroll.NestedScrollSource
 import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalConfiguration
-import androidx.compose.ui.unit.Velocity
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Velocity
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.music.bitchord.data.compactCount
@@ -70,6 +99,7 @@ import com.music.saturn.R
 import com.music.saturn.components.EmptyState
 import com.music.saturn.components.SaturnArtwork
 import com.music.saturn.components.SaturnCapsule
+import com.music.saturn.components.SaturnMotion
 import com.music.saturn.components.pressScale
 import com.music.saturn.domain.model.Song
 import com.music.saturn.domain.model.SongComment
@@ -243,6 +273,23 @@ private fun CommentRow(
     }
 }
 
+private data class InfoRowItem(
+    val icon: ImageVector,
+    val label: String,
+    val value: String,
+)
+
+private data class InfoSpecBadge(
+    val icon: ImageVector,
+    val label: String,
+    val highlighted: Boolean = false,
+)
+
+/**
+ * Apple Music-inspired Song Info sheet built strictly from live runtime playback telemetry
+ * and real track metadata. Every row uses a consistent monochrome icon badge, hairline-rimmed
+ * inset cards, and a nested-scroll dismiss guard so scrolling never accidentally closes the sheet.
+ */
 @Suppress("DEPRECATION")
 @Composable
 fun SongInfoSheetContent(
@@ -259,11 +306,12 @@ fun SongInfoSheetContent(
     onOpenBluetooth: () -> Unit = {},
 ) {
     val isDark = MaterialTheme.colorScheme.background.luminance() < 0.5f
-    val cardBg = if (isDark) Color(0xFF1C1C1E) else Color(0xFFFFFFFF)
-    val ink = if (isDark) Color(0xFFFFFFFF) else Color(0xFF000000)
-    val muted = if (isDark) Color(0xFF8E8E93) else Color(0xFF6C6C70)
-    val hairline = if (isDark) Color.White.copy(alpha = 0.09f) else Color.Black.copy(alpha = 0.08f)
-    val actionTileBg = if (isDark) Color(0xFF1C1C1E) else Color(0xFFFFFFFF)
+    val cardBg = if (isDark) MaterialTheme.colorScheme.surfaceContainer else Color(0xFFFFFFFF)
+    val cardBorder = if (isDark) Color.White.copy(alpha = 0.09f) else Color.Black.copy(alpha = 0.06f)
+    val badgeBg = if (isDark) Color.White.copy(alpha = 0.11f) else Color.Black.copy(alpha = 0.06f)
+    val ink = if (isDark) Color.White else Color.Black
+    val muted = MaterialTheme.colorScheme.onSurfaceVariant
+    val hairline = if (isDark) Color.White.copy(alpha = 0.08f) else Color.Black.copy(alpha = 0.08f)
 
     val info = infoState.info
     val fmt = state.format
@@ -277,7 +325,7 @@ fun SongInfoSheetContent(
         }
     }
 
-    // ---- Real Song Metadata (hide anything genuinely unavailable) ----
+    // ---- Real Song Metadata (hide unavailable fields) ----
     val artistsDisplay = remember(song.artists, song.artistName) {
         if (song.artists.size > 1) {
             song.artists.joinToString(", ") { it.name }
@@ -300,14 +348,14 @@ fun SongInfoSheetContent(
     val isrc = info?.isrc?.takeIf { it.isNotBlank() }
 
     val songRows = buildList {
-        add("Title" to song.title)
-        artistsDisplay?.let { add("Artist" to it) }
-        album?.let { add("Album" to it) }
-        releaseDate?.let { add("Release Date" to it) }
-        genre?.let { add("Genre" to it) }
-        durationText?.let { add("Duration" to it) }
-        trackNoText?.let { add("Track Number" to it) }
-        albumArtist?.let { add("Album Artist" to it) }
+        add(InfoRowItem(Icons.Rounded.MusicNote, "Title", song.title))
+        artistsDisplay?.let { add(InfoRowItem(Icons.Rounded.Person, "Artist", it)) }
+        album?.let { add(InfoRowItem(Icons.Rounded.Album, "Album", it)) }
+        releaseDate?.let { add(InfoRowItem(Icons.Rounded.CalendarToday, "Release", it)) }
+        genre?.let { add(InfoRowItem(Icons.Rounded.Category, "Genre", it)) }
+        durationText?.let { add(InfoRowItem(Icons.Rounded.Schedule, "Duration", it)) }
+        trackNoText?.let { add(InfoRowItem(Icons.Rounded.Numbers, "Track", it)) }
+        albumArtist?.let { add(InfoRowItem(Icons.Rounded.RecordVoiceOver, "Album Artist", it)) }
         info?.credits.orEmpty()
             .filterNot {
                 it.role.equals("Genre", ignoreCase = true) ||
@@ -316,12 +364,12 @@ fun SongInfoSheetContent(
             }
             .forEach { credit ->
                 if (credit.role.isNotBlank() && credit.text.isNotBlank()) {
-                    add(credit.role to credit.text)
+                    add(InfoRowItem(Icons.Rounded.AutoAwesome, credit.role, credit.text))
                 }
             }
-        label?.let { add("Label" to it) }
-        copyright?.let { add("Copyright" to it) }
-        isrc?.let { add("ISRC" to it) }
+        label?.let { add(InfoRowItem(Icons.Rounded.HighQuality, "Label", it)) }
+        copyright?.let { add(InfoRowItem(Icons.Rounded.Copyright, "Copyright", it)) }
+        isrc?.let { add(InfoRowItem(Icons.Rounded.Tag, "ISRC", it)) }
     }
 
     // ---- Real Runtime Audio & Playback Telemetry ----
@@ -349,23 +397,8 @@ fun SongInfoSheetContent(
         in 3..32 -> "${fmt?.channelCount} Channels"
         else -> null
     }
+    val isCached = fmt?.isCached == true
     val delivery = fmt?.let { if (it.isCached) "Cached locally" else "Network stream" }
-    val sourceRows = buildList {
-        add("Source" to "YouTube Music")
-        if (codec != null && container != null) add("Stream Format" to "$codec / $container")
-        else if (container != null) add("Container" to container)
-        sourceBitrate?.let { add("Source Bitrate" to it) }
-        add("Streaming Quality" to qualityPref)
-        delivery?.let { add("Delivery" to it) }
-    }
-    val decodedRows = buildList {
-        codec?.let { add("Codec" to it) }
-        if (decodedBitrate != null) add("Decoded Bitrate" to decodedBitrate)
-        else if (sourceBitrate != null) add("Stream Bitrate" to sourceBitrate)
-        sampleRate?.let { add("Sample Rate" to it) }
-        bitDepth?.let { add("Bit Depth" to it) }
-        channels?.let { add("Channels" to it) }
-    }
 
     val spatialOn = fmt?.spatialEnabled == true
     val spatialActive = fmt?.spatialActuallyActive == true
@@ -379,33 +412,67 @@ fun SongInfoSheetContent(
     }
     val androidSpText = when {
         fmt == null -> "Checking…"
-        !fmt.androidSpatializerAvailable -> "Unavailable on this device"
-        fmt.androidSpatializerEnabled -> "Available (Enabled)"
-        else -> "Available (Disabled)"
+        !fmt.androidSpatializerAvailable -> "Unavailable"
+        fmt.androidSpatializerEnabled -> "Available · On"
+        else -> "Available · Off"
     }
     val loudnessText = when {
         fmt?.normalizeEnabled != true -> "Off"
         fmt.loudnessGainDb != null -> String.format(Locale.US, "Active (%+.1f dB)", fmt.loudnessGainDb)
-        else -> "Enabled (No track gain)"
+        else -> "Enabled"
     }
     val activeEffects = buildList {
         if (spatialActive) add("Spatial Audio")
-        if (fmt?.normalizeEnabled == true && fmt.loudnessGainDb != null) add("Loudness Normalizer")
+        if (fmt?.normalizeEnabled == true && fmt.loudnessGainDb != null) add("Sound Check")
     }.ifEmpty { listOf("None (Direct)") }.joinToString(", ")
 
-    val processingRows = listOf(
-        "Spatial Audio" to if (spatialOn) "ON" else "OFF",
-        "Sound Check" to loudnessText,
-        "Active Effects" to activeEffects,
-    )
+    // Verified technical badges displayed beneath the hero artwork (real facts only!)
+    val specBadges = buildList {
+        codec?.let { add(InfoSpecBadge(Icons.Rounded.GraphicEq, it.uppercase(Locale.US), highlighted = true)) }
+        (decodedBitrate ?: sourceBitrate)?.let { add(InfoSpecBadge(Icons.Rounded.Speed, it)) }
+        sampleRate?.let { add(InfoSpecBadge(Icons.Rounded.Waves, it)) }
+        channels?.let { add(InfoSpecBadge(Icons.Rounded.Headphones, it)) }
+        if (fmt != null) {
+            add(
+                InfoSpecBadge(
+                    icon = if (isCached) Icons.Rounded.CloudDone else Icons.Rounded.CloudQueue,
+                    label = if (isCached) "Cached" else "Streaming",
+                ),
+            )
+        }
+        if (spatialActive) {
+            add(InfoSpecBadge(Icons.Rounded.SpatialAudio, "Spatial", highlighted = true))
+        }
+    }
+
+    val audioRows = buildList {
+        add(
+            InfoRowItem(
+                icon = if (song.isLocal) Icons.Rounded.Headphones else Icons.Rounded.Stream,
+                label = "Source",
+                value = if (song.isLocal) "On Device (Local)" else "YouTube Music",
+            ),
+        )
+        if (codec != null && container != null) add(InfoRowItem(Icons.Rounded.GraphicEq, "Stream Format", "$codec / $container"))
+        else if (container != null) add(InfoRowItem(Icons.Rounded.GraphicEq, "Container", container))
+        sourceBitrate?.let { add(InfoRowItem(Icons.Rounded.Speed, "Source Bitrate", it)) }
+        decodedBitrate?.takeIf { it != sourceBitrate }?.let { add(InfoRowItem(Icons.Rounded.HighQuality, "Decoded Bitrate", it)) }
+        sampleRate?.let { add(InfoRowItem(Icons.Rounded.Waves, "Sample Rate", it)) }
+        bitDepth?.let { add(InfoRowItem(Icons.Rounded.Tune, "Bit Depth", it)) }
+        channels?.let { add(InfoRowItem(Icons.Rounded.Headphones, "Channels", it)) }
+        if (!song.isLocal) add(InfoRowItem(Icons.Rounded.Equalizer, "Quality Mode", qualityPref))
+        delivery?.let { add(InfoRowItem(if (isCached) Icons.Rounded.CloudDone else Icons.Rounded.CloudQueue, "Delivery", if (song.isLocal) "Local file" else it)) }
+        add(InfoRowItem(Icons.Rounded.Tune, "Sound Check", loudnessText))
+        add(InfoRowItem(Icons.Rounded.AutoAwesome, "Active Effects", activeEffects))
+    }
 
     val spatialRows = buildList {
-        add("Setting" to if (spatialOn) "Enabled" else "Disabled")
-        add("Processing Status" to spatialStatusText)
-        sampleRate?.let { add("Output Sample Rate" to it) }
-        channels?.let { add("Output Channels" to it) }
-        fmt?.spatialOutputType?.takeIf { it.isNotBlank() }?.let { add("Output Device" to it) }
-        add("Android Spatializer" to androidSpText)
+        add(InfoRowItem(Icons.Rounded.SurroundSound, "Setting", if (spatialOn) "On" else "Off"))
+        add(InfoRowItem(Icons.Rounded.SpatialAudio, "Status", spatialStatusText))
+        sampleRate?.let { add(InfoRowItem(Icons.Rounded.Waves, "Output Rate", it)) }
+        channels?.let { add(InfoRowItem(Icons.Rounded.Headphones, "Output Channels", it)) }
+        fmt?.spatialOutputType?.takeIf { it.isNotBlank() }?.let { add(InfoRowItem(Icons.Rounded.BluetoothAudio, "Output Device", it)) }
+        add(InfoRowItem(Icons.Rounded.GraphicEq, "Android Spatializer", androidSpText))
     }
 
     val copySummary = buildString {
@@ -424,9 +491,7 @@ fun SongInfoSheetContent(
         copyright?.let { appendLine(it) }
     }.trim()
 
-    // Prevent inner scroll overscroll / fling momentum from leaking to ModalBottomSheet
-    // and accidentally dismissing the Song Info sheet while scrolling.
-    // Users can still dismiss cleanly via the top drag handle, scrim tap, or Back.
+    // Guard inner scroll overscroll / fling momentum so scrolling never dismisses ModalBottomSheet.
     val scrollState = rememberScrollState()
     val maxSheetHeight = (LocalConfiguration.current.screenHeightDp * 0.86f).dp
     val sheetDismissGuard = remember {
@@ -450,73 +515,161 @@ fun SongInfoSheetContent(
             .heightIn(max = maxSheetHeight)
             .nestedScroll(sheetDismissGuard)
             .verticalScroll(scrollState)
-            .padding(horizontal = 18.dp)
-            .padding(bottom = 32.dp),
+            .padding(horizontal = 16.dp)
+            .padding(bottom = 34.dp),
     ) {
-        // 1) Clean Apple Music-style Track Header
+        // Sheet title row
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(top = 4.dp, bottom = 18.dp, start = 2.dp, end = 2.dp),
+                .padding(horizontal = 4.dp, vertical = 4.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            SaturnArtwork(
-                artworkRes = song.artworkRes,
-                artworkUrl = song.artworkUrl,
-                contentDescription = song.title,
-                shape = RoundedCornerShape(12.dp),
-                artworkPx = CARD_ART_PX,
-                modifier = Modifier.size(68.dp),
+            Text(
+                text = "Song Info",
+                fontSize = 20.sp,
+                fontWeight = FontWeight.Bold,
+                letterSpacing = (-0.4).sp,
+                color = ink,
+                modifier = Modifier.weight(1f),
             )
-            Spacer(Modifier.width(14.dp))
-            Column(modifier = Modifier.weight(1f)) {
-                Text(
-                    text = song.title,
-                    fontSize = 19.sp,
-                    fontWeight = FontWeight.Bold,
-                    letterSpacing = (-0.4).sp,
-                    color = ink,
-                    maxLines = 2,
-                    overflow = TextOverflow.Ellipsis,
+            if (infoState.isLoading && info == null) {
+                CircularProgressIndicator(
+                    color = muted,
+                    strokeWidth = 1.8.dp,
+                    modifier = Modifier.size(16.dp),
                 )
-                if (!artistsDisplay.isNullOrBlank()) {
-                    Spacer(Modifier.height(2.dp))
+            }
+        }
+
+        Spacer(Modifier.height(12.dp))
+
+        // 1) Hero Track Card with artwork + title/artist/album + live technical badges
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .clip(RoundedCornerShape(20.dp))
+                .background(cardBg)
+                .border(0.6.dp, cardBorder, RoundedCornerShape(20.dp))
+                .padding(16.dp),
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                SaturnArtwork(
+                    artworkRes = song.artworkRes,
+                    artworkUrl = song.artworkUrl,
+                    contentDescription = song.title,
+                    shape = RoundedCornerShape(14.dp),
+                    artworkPx = CARD_ART_PX,
+                    modifier = Modifier
+                        .size(76.dp)
+                        .shadow(12.dp, RoundedCornerShape(14.dp), ambientColor = Color.Black.copy(alpha = 0.45f))
+                        .border(0.6.dp, Color.White.copy(alpha = if (isDark) 0.14f else 0.08f), RoundedCornerShape(14.dp)),
+                )
+                Spacer(Modifier.width(15.dp))
+                Column(modifier = Modifier.weight(1f)) {
                     Text(
-                        text = artistsDisplay,
-                        fontSize = 14.5.sp,
-                        fontWeight = FontWeight.Normal,
-                        color = muted,
-                        maxLines = 1,
+                        text = song.title,
+                        fontSize = 18.5.sp,
+                        fontWeight = FontWeight.Bold,
+                        letterSpacing = (-0.4).sp,
+                        color = ink,
+                        maxLines = 2,
                         overflow = TextOverflow.Ellipsis,
                     )
+                    if (!artistsDisplay.isNullOrBlank()) {
+                        Spacer(Modifier.height(2.dp))
+                        Text(
+                            text = artistsDisplay,
+                            fontSize = 14.sp,
+                            fontWeight = FontWeight.Medium,
+                            color = muted,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    }
+                    val subLine = listOfNotNull(album, releaseDate?.take(4)).joinToString(" · ")
+                    if (subLine.isNotBlank()) {
+                        Spacer(Modifier.height(2.dp))
+                        Text(
+                            text = subLine,
+                            fontSize = 12.5.sp,
+                            color = muted.copy(alpha = 0.85f),
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    }
                 }
-                val subLine = listOfNotNull(album, releaseDate?.take(4)).joinToString(" · ")
-                if (subLine.isNotBlank()) {
-                    Spacer(Modifier.height(3.dp))
-                    Text(
-                        text = subLine,
-                        fontSize = 12.5.sp,
-                        color = muted.copy(alpha = 0.85f),
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                    )
+            }
+
+            if (specBadges.isNotEmpty()) {
+                Spacer(Modifier.height(14.dp))
+                HorizontalDivider(thickness = 0.5.dp, color = hairline)
+                Spacer(Modifier.height(12.dp))
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    specBadges.forEach { badge ->
+                        val chipBg = if (badge.highlighted) {
+                            ink.copy(alpha = if (isDark) 0.16f else 0.10f)
+                        } else {
+                            badgeBg
+                        }
+                        val chipFg = if (badge.highlighted) ink else muted
+                        Row(
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(8.dp))
+                                .background(chipBg)
+                                .border(
+                                    0.5.dp,
+                                    if (badge.highlighted) ink.copy(alpha = 0.18f) else Color.Transparent,
+                                    RoundedCornerShape(8.dp),
+                                )
+                                .padding(horizontal = 9.dp, vertical = 5.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(5.dp),
+                        ) {
+                            Icon(
+                                imageVector = badge.icon,
+                                contentDescription = null,
+                                tint = chipFg,
+                                modifier = Modifier.size(13.dp),
+                            )
+                            Text(
+                                text = badge.label,
+                                fontSize = 11.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                letterSpacing = 0.3.sp,
+                                color = chipFg,
+                                maxLines = 1,
+                                softWrap = false,
+                            )
+                        }
+                    }
                 }
             }
         }
 
-        // 2) Monochrome Quick Actions Row: Copy Info · Share · Artist · Album
+        Spacer(Modifier.height(14.dp))
+
+        // 2) Apple Music Quick Actions Row: Copy · Share · Artist · Album
         Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(bottom = 22.dp),
-            horizontalArrangement = Arrangement.spacedBy(10.dp),
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(9.dp),
         ) {
             InfoActionTile(
                 icon = if (copied) Icons.Rounded.Check else Icons.Rounded.ContentCopy,
-                label = if (copied) "Copied" else "Copy Info",
-                bg = actionTileBg,
+                label = if (copied) "Copied" else "Copy",
+                bg = cardBg,
+                border = cardBorder,
                 ink = ink,
                 enabled = true,
+                animateIcon = true,
                 onClick = {
                     clipboard.setText(AnnotatedString(copySummary))
                     copied = true
@@ -526,7 +679,8 @@ fun SongInfoSheetContent(
             InfoActionTile(
                 icon = Icons.Rounded.Share,
                 label = "Share",
-                bg = actionTileBg,
+                bg = cardBg,
+                border = cardBorder,
                 ink = ink,
                 enabled = true,
                 onClick = onShare,
@@ -535,7 +689,8 @@ fun SongInfoSheetContent(
             InfoActionTile(
                 icon = Icons.Rounded.Person,
                 label = "Artist",
-                bg = actionTileBg,
+                bg = cardBg,
+                border = cardBorder,
                 ink = ink,
                 enabled = canViewArtist,
                 onClick = onViewArtist,
@@ -544,7 +699,8 @@ fun SongInfoSheetContent(
             InfoActionTile(
                 icon = Icons.Rounded.Album,
                 label = "Album",
-                bg = actionTileBg,
+                bg = cardBg,
+                border = cardBorder,
                 ink = ink,
                 enabled = canViewAlbum,
                 onClick = onViewAlbum,
@@ -552,137 +708,143 @@ fun SongInfoSheetContent(
             )
         }
 
-        // 3) Song Information Section (grouped inset card)
+        Spacer(Modifier.height(22.dp))
+
+        // 3) Song Information Card
+        InfoSectionLabel("SONG INFORMATION", muted)
+        InfoGroupedCard(bg = cardBg, border = cardBorder) {
+            songRows.forEachIndexed { idx, row ->
+                InfoIconMetaRow(item = row, badgeBg = badgeBg, ink = ink, muted = muted)
+                if (idx < songRows.lastIndex) {
+                    HorizontalDivider(modifier = Modifier.padding(start = 56.dp), thickness = 0.5.dp, color = hairline)
+                }
+            }
+        }
+
+        Spacer(Modifier.height(22.dp))
+
+        // 4) Audio & Streaming Pipeline Card
+        InfoSectionLabel("AUDIO & STREAMING", muted)
+        InfoGroupedCard(bg = cardBg, border = cardBorder) {
+            audioRows.forEachIndexed { idx, row ->
+                InfoIconMetaRow(item = row, badgeBg = badgeBg, ink = ink, muted = muted)
+                if (idx < audioRows.lastIndex) {
+                    HorizontalDivider(modifier = Modifier.padding(start = 56.dp), thickness = 0.5.dp, color = hairline)
+                }
+            }
+        }
+
+        Spacer(Modifier.height(22.dp))
+
+        // 5) Spatial Audio Card with live status indicator
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(start = 14.dp, bottom = 7.dp, end = 10.dp),
+                .padding(start = 14.dp, end = 10.dp, bottom = 7.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
             Text(
-                text = "SONG INFORMATION",
+                text = "SPATIAL AUDIO",
                 fontSize = 11.5.sp,
                 fontWeight = FontWeight.Medium,
                 letterSpacing = 0.6.sp,
                 color = muted,
                 modifier = Modifier.weight(1f),
             )
-            if (infoState.isLoading && info == null) {
-                CircularProgressIndicator(
-                    color = muted,
-                    strokeWidth = 1.6.dp,
-                    modifier = Modifier.size(13.dp),
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(5.dp),
+            ) {
+                Box(
+                    modifier = Modifier
+                        .size(7.dp)
+                        .clip(CircleShape)
+                        .background(
+                            when {
+                                spatialActive -> Color(0xFF30D158)
+                                spatialOn -> Color(0xFFFFD60A)
+                                else -> muted.copy(alpha = 0.5f)
+                            },
+                        ),
+                )
+                Text(
+                    text = when {
+                        spatialActive -> "Active"
+                        spatialOn -> "Standby"
+                        else -> "Off"
+                    },
+                    fontSize = 11.5.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    color = if (spatialActive) {
+                        if (isDark) Color(0xFF6FE38B) else Color(0xFF1D8C3B)
+                    } else {
+                        muted
+                    },
                 )
             }
         }
-        InfoGroupedCard(bg = cardBg) {
-            songRows.forEachIndexed { idx, (labelText, valueText) ->
-                InfoMetaRow(label = labelText, value = valueText, ink = ink, muted = muted)
-                if (idx < songRows.lastIndex) {
-                    HorizontalDivider(
-                        modifier = Modifier.padding(start = 16.dp),
-                        thickness = 0.5.dp,
-                        color = hairline,
-                    )
-                }
-            }
-        }
-
-        Spacer(Modifier.height(22.dp))
-
-        // 4) Audio & Playback Section (honest Source vs Decoded vs Processing breakdown)
-        InfoSectionLabel("AUDIO & PLAYBACK", muted)
-        InfoGroupedCard(bg = cardBg) {
-            InfoSubHeader("SOURCE AUDIO", muted)
-            sourceRows.forEachIndexed { idx, (k, v) ->
-                InfoMetaRow(label = k, value = v, ink = ink, muted = muted)
-                if (idx < sourceRows.lastIndex) {
-                    HorizontalDivider(
-                        modifier = Modifier.padding(start = 16.dp),
-                        thickness = 0.5.dp,
-                        color = hairline,
-                    )
-                }
-            }
-
-            if (decodedRows.isNotEmpty()) {
-                HorizontalDivider(thickness = 0.5.dp, color = hairline)
-                InfoSubHeader("DECODED FORMAT", muted)
-                decodedRows.forEachIndexed { idx, (k, v) ->
-                    InfoMetaRow(label = k, value = v, ink = ink, muted = muted)
-                    if (idx < decodedRows.lastIndex) {
-                        HorizontalDivider(
-                            modifier = Modifier.padding(start = 16.dp),
-                            thickness = 0.5.dp,
-                            color = hairline,
-                        )
-                    }
-                }
-            }
-
-            HorizontalDivider(thickness = 0.5.dp, color = hairline)
-            InfoSubHeader("ACTIVE PROCESSING", muted)
-            processingRows.forEachIndexed { idx, (k, v) ->
-                InfoMetaRow(label = k, value = v, ink = ink, muted = muted)
-                if (idx < processingRows.lastIndex) {
-                    HorizontalDivider(
-                        modifier = Modifier.padding(start = 16.dp),
-                        thickness = 0.5.dp,
-                        color = hairline,
-                    )
-                }
-            }
-        }
-
-        Spacer(Modifier.height(22.dp))
-
-        // 5) Spatial Audio Details Section
-        InfoSectionLabel("SPATIAL AUDIO", muted)
-        InfoGroupedCard(bg = cardBg) {
-            spatialRows.forEachIndexed { idx, (k, v) ->
-                InfoMetaRow(label = k, value = v, ink = ink, muted = muted)
+        InfoGroupedCard(bg = cardBg, border = cardBorder) {
+            spatialRows.forEachIndexed { idx, row ->
+                InfoIconMetaRow(item = row, badgeBg = badgeBg, ink = ink, muted = muted)
                 if (idx < spatialRows.lastIndex) {
-                    HorizontalDivider(
-                        modifier = Modifier.padding(start = 16.dp),
-                        thickness = 0.5.dp,
-                        color = hairline,
-                    )
+                    HorizontalDivider(modifier = Modifier.padding(start = 56.dp), thickness = 0.5.dp, color = hairline)
                 }
             }
         }
 
-        Spacer(Modifier.height(16.dp))
+        Spacer(Modifier.height(18.dp))
 
-        // 6) Subtle Bluetooth & Output row
+        // 6) Audio Output Shortcut Card
         val btInteraction = remember { MutableInteractionSource() }
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .clip(RoundedCornerShape(14.dp))
-                .background(cardBg)
                 .pressScale(btInteraction, 0.985f)
+                .clip(RoundedCornerShape(16.dp))
+                .background(cardBg)
+                .border(0.6.dp, cardBorder, RoundedCornerShape(16.dp))
                 .clickable(
                     interactionSource = btInteraction,
                     indication = ripple(),
                     role = Role.Button,
                     onClick = onOpenBluetooth,
                 )
-                .padding(horizontal = 16.dp, vertical = 14.dp),
+                .padding(horizontal = 14.dp, vertical = 13.dp),
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.Center,
         ) {
+            Box(
+                modifier = Modifier
+                    .size(30.dp)
+                    .clip(RoundedCornerShape(8.dp))
+                    .background(badgeBg),
+                contentAlignment = Alignment.Center,
+            ) {
+                Icon(
+                    imageVector = Icons.Rounded.BluetoothAudio,
+                    contentDescription = null,
+                    tint = ink,
+                    modifier = Modifier.size(16.dp),
+                )
+            }
+            Spacer(Modifier.width(12.dp))
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    text = "Bluetooth & Audio Output",
+                    fontSize = 14.5.sp,
+                    fontWeight = FontWeight.Medium,
+                    color = ink,
+                )
+                Text(
+                    text = "Open system audio output settings",
+                    fontSize = 12.sp,
+                    color = muted,
+                )
+            }
             Icon(
-                imageVector = Icons.Rounded.BluetoothAudio,
+                imageVector = Icons.Rounded.ChevronRight,
                 contentDescription = null,
-                tint = ink,
+                tint = muted.copy(alpha = 0.65f),
                 modifier = Modifier.size(18.dp),
-            )
-            Spacer(Modifier.width(8.dp))
-            Text(
-                text = "Bluetooth & Audio Output",
-                fontSize = 14.5.sp,
-                fontWeight = FontWeight.Medium,
-                color = ink,
             )
         }
     }
@@ -701,27 +863,17 @@ private fun InfoSectionLabel(text: String, color: Color) {
 }
 
 @Composable
-private fun InfoSubHeader(text: String, color: Color) {
-    Text(
-        text = text,
-        fontSize = 10.sp,
-        fontWeight = FontWeight.SemiBold,
-        letterSpacing = 0.7.sp,
-        color = color.copy(alpha = 0.72f),
-        modifier = Modifier.padding(start = 16.dp, top = 12.dp, bottom = 4.dp),
-    )
-}
-
-@Composable
 private fun InfoGroupedCard(
     bg: Color,
+    border: Color,
     content: @Composable () -> Unit,
 ) {
     Column(
         modifier = Modifier
             .fillMaxWidth()
             .clip(RoundedCornerShape(16.dp))
-            .background(bg),
+            .background(bg)
+            .border(0.6.dp, border, RoundedCornerShape(16.dp)),
     ) {
         content()
     }
@@ -732,8 +884,10 @@ private fun InfoActionTile(
     icon: ImageVector,
     label: String,
     bg: Color,
+    border: Color,
     ink: Color,
     enabled: Boolean,
+    animateIcon: Boolean = false,
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
@@ -741,9 +895,10 @@ private fun InfoActionTile(
     val alpha = if (enabled) 1f else 0.36f
     Column(
         modifier = modifier
-            .clip(RoundedCornerShape(14.dp))
-            .background(bg)
             .pressScale(interaction, 0.94f)
+            .clip(RoundedCornerShape(15.dp))
+            .background(bg)
+            .border(0.6.dp, border, RoundedCornerShape(15.dp))
             .clickable(
                 enabled = enabled,
                 interactionSource = interaction,
@@ -751,15 +906,33 @@ private fun InfoActionTile(
                 role = Role.Button,
                 onClick = onClick,
             )
-            .padding(vertical = 12.dp, horizontal = 6.dp),
+            .padding(vertical = 12.dp, horizontal = 4.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
-        Icon(
-            imageVector = icon,
-            contentDescription = label,
-            tint = ink.copy(alpha = alpha),
-            modifier = Modifier.size(19.dp),
-        )
+        if (animateIcon) {
+            AnimatedContent(
+                targetState = icon,
+                transitionSpec = {
+                    (scaleIn(SaturnMotion.ExpressiveFloat, 0.7f) + fadeIn()) togetherWith
+                        (scaleOut(SaturnMotion.SnappyFloat, 0.7f) + fadeOut())
+                },
+                label = "infoActionIcon",
+            ) { vec ->
+                Icon(
+                    imageVector = vec,
+                    contentDescription = label,
+                    tint = ink.copy(alpha = alpha),
+                    modifier = Modifier.size(19.dp),
+                )
+            }
+        } else {
+            Icon(
+                imageVector = icon,
+                contentDescription = label,
+                tint = ink.copy(alpha = alpha),
+                modifier = Modifier.size(19.dp),
+            )
+        }
         Spacer(Modifier.height(5.dp))
         Text(
             text = label,
@@ -773,32 +946,48 @@ private fun InfoActionTile(
 }
 
 @Composable
-private fun InfoMetaRow(
-    label: String,
-    value: String,
+private fun InfoIconMetaRow(
+    item: InfoRowItem,
+    badgeBg: Color,
     ink: Color,
     muted: Color,
 ) {
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .padding(horizontal = 16.dp, vertical = 11.5.dp),
-        horizontalArrangement = Arrangement.spacedBy(12.dp),
-        verticalAlignment = Alignment.Top,
+            .padding(horizontal = 14.dp, vertical = 11.dp),
+        verticalAlignment = Alignment.CenterVertically,
     ) {
+        Box(
+            modifier = Modifier
+                .size(28.dp)
+                .clip(RoundedCornerShape(7.5.dp))
+                .background(badgeBg),
+            contentAlignment = Alignment.Center,
+        ) {
+            Icon(
+                imageVector = item.icon,
+                contentDescription = null,
+                tint = ink.copy(alpha = 0.88f),
+                modifier = Modifier.size(15.dp),
+            )
+        }
+        Spacer(Modifier.width(12.dp))
         Text(
-            text = label,
+            text = item.label,
             fontSize = 13.5.sp,
             color = muted,
-            modifier = Modifier.weight(0.42f),
+            maxLines = 1,
+            softWrap = false,
         )
+        Spacer(Modifier.width(12.dp))
         Text(
-            text = value,
+            text = item.value,
             fontSize = 13.5.sp,
             fontWeight = FontWeight.Medium,
             color = ink,
             textAlign = TextAlign.End,
-            modifier = Modifier.weight(0.58f),
+            modifier = Modifier.weight(1f),
         )
     }
 }

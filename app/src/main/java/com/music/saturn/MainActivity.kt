@@ -24,4 +24,9 @@ class MainActivity : ComponentActivity() {
             SaturnApp()
         }
     }
+
+    override fun onResume() {
+        super.onResume()
+        (application as SaturnApplication).container.localMusicStore.scanIfPermitted()
+    }
 }

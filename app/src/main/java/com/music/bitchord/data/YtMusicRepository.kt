@@ -587,6 +587,13 @@ object YtMusicRepository {
             ?: error("No account details")
     }
 
+    /** Real owning Gmail/Google email address for the active cookie (checks switcher headers too). */
+    suspend fun accountEmail(): Result<String?> = call("account_email") {
+        runCatching { InnertubeParser.parseAccountEmail(Innertube.accountsList()) }.getOrNull()
+            ?: runCatching { InnertubeParser.parseAccountEmail(Innertube.accountSwitcher()) }.getOrNull()
+            ?: runCatching { InnertubeParser.parseAccountEmail(Innertube.accountMenu()) }.getOrNull()
+    }
+
     /**
      * The channels this login can act as — its own, plus any brand channels.
      *

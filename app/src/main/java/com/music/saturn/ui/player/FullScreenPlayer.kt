@@ -25,6 +25,7 @@ import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
+import androidx.compose.foundation.basicMarquee
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
@@ -172,9 +173,15 @@ import com.music.saturn.player.LyricsUiState
 import com.music.saturn.player.PlayerState
 import com.music.saturn.player.RepeatMode
 import com.music.saturn.player.SongInfoUiState
+import com.music.saturn.settings.ArtworkLayout
 import com.music.saturn.settings.AudioQuality
+import com.music.saturn.settings.PlaybackSpeedOption
 import com.music.saturn.ui.theme.LocalAmbientSurface
 import com.music.saturn.ui.theme.LocalDynamicAccent
+import com.music.saturn.ui.theme.saturnGlassSource
+import com.music.saturn.ui.theme.saturnLiquidGlass
+import dev.chrisbanes.haze.HazeState
+import dev.chrisbanes.haze.rememberHazeState
 import kotlinx.coroutines.launch
 import kotlin.math.roundToInt
 
@@ -200,7 +207,11 @@ fun FullScreenPlayer(
     likedIds: Set<String> = emptySet(),
     userPlaylists: List<UserPlaylist> = emptyList(),
     quality: AudioQuality,
+    artworkLayout: ArtworkLayout = ArtworkLayout.FULL_SCREEN,
     sleepTimerMinutes: Int?,
+    sleepTimerMillisLeft: Long? = null,
+    playbackSpeed: PlaybackSpeedOption = PlaybackSpeedOption.NORMAL,
+    onPlaybackSpeedChange: (PlaybackSpeedOption) -> Unit = {},
     onCollapse: () -> Unit,
     onTogglePlay: () -> Unit,
     onNext: () -> Unit,
@@ -241,6 +252,7 @@ fun FullScreenPlayer(
     var actionTarget by remember { mutableStateOf<Pair<Int?, Song>?>(null) }
     var moreOpen by remember { mutableStateOf(false) }
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+    val playerHazeState = rememberHazeState()
     val scope = rememberCoroutineScope()
 
     fun openSongActions(index: Int?, target: Song) {
@@ -334,7 +346,13 @@ fun FullScreenPlayer(
                 }
             },
     ) {
-        // BitChord true-artwork 6×6 bilinear mesh backdrop (preserves exact cover color proportions!).
+        // BitChord true-artwork 6×6 bilinear mesh backdrop + full-bleed art, registered as
+        // the live Haze backdrop source for floating Liquid Glass controls in the player.
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .saturnGlassSource(playerHazeState),
+        ) {
         BitChordArtworkBackdrop(
             artworkUrl = song.artworkUrl,
             artworkRes = song.artworkRes,
@@ -353,10 +371,13 @@ fun FullScreenPlayer(
                     .graphicsLayer { alpha = cfBackdropAlpha },
             )
         }
-
         // True seamless full-bleed artwork OR full-bleed properly-scaled Video melt:
         // Offscreen compositing + DstIn alpha mask dissolves directly into the 6×6 mesh below!
-        if (activeTab == PlayerTab.SONG) {
+        androidx.compose.animation.AnimatedVisibility(
+            visible = activeTab == PlayerTab.SONG && artworkLayout == ArtworkLayout.FULL_SCREEN,
+            enter = fadeIn(tween(320)),
+            exit = fadeOut(tween(240)),
+        ) {
             BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
                 val mediaHeight = maxHeight * 0.72f
                 Box(
@@ -479,6 +500,7 @@ fun FullScreenPlayer(
                 }
             }
         }
+        }
 
         Column(
             modifier = Modifier
@@ -502,11 +524,69 @@ fun FullScreenPlayer(
             ) {
                 Box(
                     modifier = Modifier
-                        .width(38.dp)
-                        .height(4.5.dp)
+                        .width(40.dp)
+                        .height(5.dp)
+                        .shadow(
+                            elevation = 4.dp,
+                            shape = CircleShape,
+                            ambientColor = Color.Black.copy(alpha = 0.55f),
+                            spotColor = Color.Black.copy(alpha = 0.55f),
+                        )
                         .clip(CircleShape)
-                        .background(Color.White.copy(alpha = 0.42f)),
+                        .background(Color.White.copy(alpha = 0.72f)),
                 )
+            }
+
+            // Live Sleep Timer countdown pill — high-contrast dark frosted surface so it stays
+            // razor-sharp over both dark and bright full-bleed album artwork.
+            androidx.compose.animation.AnimatedVisibility(
+                visible = sleepTimerMillisLeft != null && sleepTimerMillisLeft > 0L && activeTab == PlayerTab.SONG,
+                enter = fadeIn(tween(240)) + scaleIn(
+                    animationSpec = androidx.compose.animation.core.spring(dampingRatio = 0.80f, stiffness = 360f),
+                    initialScale = 0.88f,
+                ),
+                exit = fadeOut(tween(180)) + scaleOut(tween(180), targetScale = 0.90f),
+                modifier = Modifier.align(Alignment.CenterHorizontally),
+            ) {
+                val activeMs = sleepTimerMillisLeft ?: 0L
+                val timerInteraction = remember { MutableInteractionSource() }
+                Row(
+                    modifier = Modifier
+                        .padding(top = 2.dp, bottom = 8.dp)
+                        .pressScale(timerInteraction, 0.94f)
+                        .saturnLiquidGlass(
+                            shape = CircleShape,
+                            elevation = 10.dp,
+                            darkModeOverride = true,
+                            tintAlphaDark = 0.50f,
+                            solidDarkColor = Color.Black.copy(alpha = 0.56f),
+                            hazeStateOverride = playerHazeState,
+                        )
+                        .clickable(
+                            interactionSource = timerInteraction,
+                            indication = ripple(bounded = true),
+                            role = Role.Button,
+                            onClick = { modal = PlayerModal.TIMER },
+                        )
+                        .padding(horizontal = 13.dp, vertical = 6.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.Bedtime,
+                        contentDescription = "Sleep Timer active",
+                        tint = Color.White,
+                        modifier = Modifier.size(13.5.dp),
+                    )
+                    Text(
+                        text = formatSleepCountdown(activeMs),
+                        fontSize = 12.5.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        letterSpacing = 0.25.sp,
+                        style = androidx.compose.ui.text.TextStyle(fontFeatureSettings = "tnum"),
+                        color = Color.White,
+                    )
+                }
             }
 
             // Main animated content area: Song / Up Next Queue / Lyrics!
@@ -526,7 +606,9 @@ fun FullScreenPlayer(
                         state = state,
                         songInfoState = songInfoState,
                         videoPlayer = videoPlayer,
+                        playerHazeState = playerHazeState,
                         quality = quality,
+                        artworkLayout = artworkLayout,
                         sleepTimerMinutes = sleepTimerMinutes,
                         isLiked = isLiked,
                         accent = accent,
@@ -610,9 +692,9 @@ fun FullScreenPlayer(
             val isInfoModal = modal == PlayerModal.INFO
             val themeIsDark = MaterialTheme.colorScheme.background.luminance() < 0.5f
             val sheetContainer = if (isInfoModal) {
-                if (themeIsDark) Color(0xFF000000) else Color(0xFFF2F2F7)
+                if (themeIsDark) MaterialTheme.colorScheme.background else Color(0xFFF2F2F7)
             } else {
-                Color(0xFF15161B)
+                MaterialTheme.colorScheme.surfaceContainer
             }
             val sheetContent = if (isInfoModal && !themeIsDark) Color(0xFF000000) else Color.White
             ModalBottomSheet(
@@ -626,7 +708,7 @@ fun FullScreenPlayer(
                 when (modal) {
                     PlayerModal.TIMER -> TimerSheetContent(
                         selectedMinutes = sleepTimerMinutes,
-                        accent = accent,
+                        millisLeft = sleepTimerMillisLeft,
                         onSelect = { minutes ->
                             onSetSleepTimer(minutes)
                             closeModal()
@@ -739,6 +821,11 @@ fun FullScreenPlayer(
                                 closeModal()
                                 onClearQueue()
                             },
+                            sleepTimerMinutes = sleepTimerMinutes,
+                            sleepTimerMillisLeft = sleepTimerMillisLeft,
+                            onOpenSleepTimer = { modal = PlayerModal.TIMER },
+                            playbackSpeed = playbackSpeed,
+                            onPlaybackSpeedChange = onPlaybackSpeedChange,
                         )
                     }
                     PlayerModal.SAVE_TO_PLAYLIST -> {
@@ -828,7 +915,9 @@ private fun YtNowPlayingContent(
     state: PlayerState,
     songInfoState: SongInfoUiState,
     videoPlayer: Player?,
+    playerHazeState: HazeState,
     quality: AudioQuality,
+    artworkLayout: ArtworkLayout,
     sleepTimerMinutes: Int?,
     isLiked: Boolean,
     accent: Color,
@@ -862,8 +951,139 @@ private fun YtNowPlayingContent(
             .padding(horizontal = 24.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
-        // In both Song and Video modes, let the edge-to-edge full-bleed canvas shine above!
-        Spacer(Modifier.weight(1f))
+        // Smoothly switch between full-bleed edge-to-edge canvas and classic Apple Music 1:1 square artwork.
+        Box(
+            modifier = Modifier
+                .weight(1f)
+                .fillMaxWidth(),
+            contentAlignment = Alignment.Center,
+        ) {
+            androidx.compose.animation.AnimatedVisibility(
+                visible = artworkLayout == ArtworkLayout.SQUARE,
+                enter = fadeIn(tween(320)) + scaleIn(
+                    animationSpec = androidx.compose.animation.core.spring(dampingRatio = 0.84f, stiffness = 320f),
+                    initialScale = 0.90f,
+                ),
+                exit = fadeOut(tween(220)) + scaleOut(
+                    animationSpec = tween(220),
+                    targetScale = 0.92f,
+                ),
+            ) {
+                val playScale by animateFloatAsState(
+                    targetValue = if (state.isPlaying) 1.0f else 0.92f,
+                    animationSpec = androidx.compose.animation.core.spring(dampingRatio = 0.78f, stiffness = 280f),
+                    label = "squareArtPlayScale",
+                )
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .widthIn(max = 390.dp)
+                        .padding(horizontal = 4.dp, vertical = 14.dp)
+                        .aspectRatio(1f)
+                        .graphicsLayer {
+                            scaleX = playScale
+                            scaleY = playScale
+                        }
+                        .shadow(
+                            elevation = 24.dp,
+                            shape = RoundedCornerShape(16.dp),
+                            ambientColor = Color.Black.copy(alpha = 0.65f),
+                            spotColor = Color.Black.copy(alpha = 0.70f),
+                        )
+                        .clip(RoundedCornerShape(16.dp))
+                        .border(0.8.dp, Color.White.copy(alpha = 0.14f), RoundedCornerShape(16.dp)),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    if (state.isVideoMode && videoPlayer != null) {
+                        Box(
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .background(Color.Black),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            FullBleedVideoSurface(
+                                player = videoPlayer,
+                                songId = song.id,
+                                modifier = Modifier.fillMaxSize(),
+                            )
+                            if (state.isVideoLoading) {
+                                Box(
+                                    modifier = Modifier
+                                        .fillMaxSize()
+                                        .background(Color.Black.copy(alpha = 0.45f)),
+                                    contentAlignment = Alignment.Center,
+                                ) {
+                                    CircularProgressIndicator(
+                                        color = Color.White,
+                                        strokeWidth = 2.5.dp,
+                                        modifier = Modifier.size(30.dp),
+                                    )
+                                }
+                            } else if (state.videoError != null) {
+                                Column(
+                                    horizontalAlignment = Alignment.CenterHorizontally,
+                                    modifier = Modifier.padding(16.dp),
+                                ) {
+                                    Text(
+                                        text = state.videoError,
+                                        fontSize = 13.sp,
+                                        fontWeight = FontWeight.Medium,
+                                        color = Color.White,
+                                    )
+                                    Spacer(Modifier.height(10.dp))
+                                    SaturnCapsule(text = "Back to audio", onClick = { onSetVideoMode(false) }, height = 34.dp)
+                                }
+                            }
+                        }
+                    } else {
+                        AnimatedContent(
+                            targetState = song,
+                            transitionSpec = {
+                                if (targetState.id == state.lastCrossfadedSongId) {
+                                    androidx.compose.animation.EnterTransition.None togetherWith
+                                        androidx.compose.animation.ExitTransition.None
+                                } else {
+                                    fadeIn(tween(420)) togetherWith fadeOut(tween(340))
+                                }
+                            },
+                            modifier = Modifier.fillMaxSize(),
+                            label = "squareAlbumArt",
+                        ) { displayed ->
+                            SaturnArtwork(
+                                artworkRes = displayed.artworkRes,
+                                artworkUrl = displayed.artworkUrl,
+                                contentDescription = displayed.title,
+                                shape = RoundedCornerShape(16.dp),
+                                contentScale = ContentScale.Crop,
+                                largeFallback = true,
+                                highQuality = true,
+                                showFallbackIcon = false,
+                                crossfadeMillis = 0,
+                                modifier = Modifier.fillMaxSize(),
+                            )
+                        }
+                        val cfTarget = state.crossfadeTargetSong
+                        val cfAlpha = state.crossfadeProgress.coerceIn(0f, 1f)
+                        if (cfTarget != null && cfAlpha > 0.005f) {
+                            SaturnArtwork(
+                                artworkRes = cfTarget.artworkRes,
+                                artworkUrl = cfTarget.artworkUrl,
+                                contentDescription = cfTarget.title,
+                                shape = RoundedCornerShape(16.dp),
+                                contentScale = ContentScale.Crop,
+                                largeFallback = true,
+                                highQuality = true,
+                                showFallbackIcon = false,
+                                crossfadeMillis = 0,
+                                modifier = Modifier
+                                    .fillMaxSize()
+                                    .graphicsLayer { alpha = cfAlpha },
+                            )
+                        }
+                    }
+                }
+            }
+        }
 
         // Apple Music / BitChord song title, clickable artists (2-3+), frosted Star & ••• discs.
         Row(
@@ -878,15 +1098,22 @@ private fun YtNowPlayingContent(
                     !song.albumId.startsWith("ytart:")
                 Text(
                     text = song.title,
-                    fontSize = 22.5.sp,
+                    fontSize = 22.sp,
                     lineHeight = 27.sp,
                     letterSpacing = (-0.3).sp,
                     fontWeight = FontWeight.Bold,
                     color = Color.White,
                     maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
                     modifier = Modifier
+                        .fillMaxWidth()
+                        .height(28.dp)
                         .clip(RoundedCornerShape(6.dp))
+                        .basicMarquee(
+                            iterations = Int.MAX_VALUE,
+                            initialDelayMillis = 1200,
+                            repeatDelayMillis = 1600,
+                            velocity = 34.dp,
+                        )
                         .clickable(
                             enabled = canOpenAlbum,
                             role = Role.Button,
@@ -897,19 +1124,38 @@ private fun YtNowPlayingContent(
                 val creditedArtists = remember(song.id, song.artists, song.artistName, song.artistId) {
                     resolveCreditedArtists(song)
                 }
-                FlowRow(
-                    horizontalArrangement = Arrangement.spacedBy(0.dp),
-                    verticalArrangement = Arrangement.spacedBy(2.dp),
-                    maxLines = 2,
+                val artistScroll = rememberScrollState()
+                LaunchedEffect(song.id, creditedArtists) {
+                    artistScroll.scrollTo(0)
+                    kotlinx.coroutines.delay(1400L)
+                    while (artistScroll.maxValue > 0) {
+                        val dur = (artistScroll.maxValue * 18).coerceIn(1800, 10_000)
+                        artistScroll.animateScrollTo(
+                            artistScroll.maxValue,
+                            animationSpec = tween(durationMillis = dur, easing = androidx.compose.animation.core.LinearEasing),
+                        )
+                        kotlinx.coroutines.delay(1400L)
+                        artistScroll.animateScrollTo(
+                            0,
+                            animationSpec = tween(durationMillis = (dur * 0.7f).toInt().coerceAtLeast(1200), easing = androidx.compose.animation.core.LinearEasing),
+                        )
+                        kotlinx.coroutines.delay(1600L)
+                    }
+                }
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(24.dp)
+                        .horizontalScroll(artistScroll),
+                    verticalAlignment = Alignment.CenterVertically,
                 ) {
                     creditedArtists.forEachIndexed { idx, artist ->
                         Text(
                             text = artist.name,
-                            fontSize = 17.sp,
+                            fontSize = 16.5.sp,
                             fontWeight = FontWeight.Normal,
                             color = Color.White.copy(alpha = 0.74f),
                             maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
                             modifier = Modifier
                                 .clip(RoundedCornerShape(5.dp))
                                 .clickable(role = Role.Button) {
@@ -919,7 +1165,7 @@ private fun YtNowPlayingContent(
                         if (idx < creditedArtists.lastIndex) {
                             Text(
                                 text = ", ",
-                                fontSize = 17.sp,
+                                fontSize = 16.5.sp,
                                 color = Color.White.copy(alpha = 0.50f),
                             )
                         }
@@ -933,8 +1179,14 @@ private fun YtNowPlayingContent(
                 modifier = Modifier
                     .size(34.dp)
                     .pressScale(starInteraction, 0.86f)
-                    .clip(CircleShape)
-                    .background(Color.White.copy(alpha = 0.16f))
+                    .saturnLiquidGlass(
+                        shape = CircleShape,
+                        elevation = 6.dp,
+                        darkModeOverride = true,
+                        tintAlphaDark = 0.28f,
+                        solidDarkColor = Color.White.copy(alpha = 0.16f),
+                        hazeStateOverride = playerHazeState,
+                    )
                     .clickable(
                         interactionSource = starInteraction,
                         indication = ripple(bounded = true),
@@ -957,8 +1209,14 @@ private fun YtNowPlayingContent(
                 modifier = Modifier
                     .size(34.dp)
                     .pressScale(moreInteraction, 0.86f)
-                    .clip(CircleShape)
-                    .background(Color.White.copy(alpha = 0.16f))
+                    .saturnLiquidGlass(
+                        shape = CircleShape,
+                        elevation = 6.dp,
+                        darkModeOverride = true,
+                        tintAlphaDark = 0.28f,
+                        solidDarkColor = Color.White.copy(alpha = 0.16f),
+                        hazeStateOverride = playerHazeState,
+                    )
                     .clickable(
                         interactionSource = moreInteraction,
                         indication = ripple(bounded = true),
@@ -2301,39 +2559,170 @@ private fun OutputStatRow(label: String, value: String) {
     }
 }
 
+private fun formatSleepCountdown(millisLeft: Long): String {
+    val totalSec = ((millisLeft + 999L) / 1000L).coerceAtLeast(0L)
+    val hrs = totalSec / 3600L
+    val mins = (totalSec % 3600L) / 60L
+    val secs = totalSec % 60L
+    return if (hrs > 0L) "%d:%02d:%02d".format(hrs, mins, secs) else "%d:%02d".format(mins, secs)
+}
+
 @Composable
 private fun TimerSheetContent(
     selectedMinutes: Int?,
-    accent: Color,
+    millisLeft: Long?,
     onSelect: (Int?) -> Unit,
 ) {
-    val options = listOf<Int?>(null, 5, 15, 30, 45, 60)
+    val options = listOf(
+        5 to "5 minutes",
+        15 to "15 minutes",
+        30 to "30 minutes",
+        45 to "45 minutes",
+        60 to "1 hour",
+        120 to "2 hours",
+    )
+    val cardColor = Color(0xFF26262B)
+    val dividerColor = Color.White.copy(alpha = 0.08f)
+    val isActive = millisLeft != null && millisLeft > 0L
+
     Column(
         modifier = Modifier
             .fillMaxWidth()
-            .padding(start = 24.dp, end = 24.dp, bottom = 32.dp),
+            .padding(horizontal = 16.dp)
+            .padding(bottom = 28.dp),
     ) {
-        Text("Sleep timer", style = MaterialTheme.typography.titleLarge, color = Color.White)
-        Spacer(Modifier.height(3.dp))
-        Text("Fade out smoothly and pause after", style = MaterialTheme.typography.bodySmall, color = Color.White.copy(alpha = 0.6f))
-        Spacer(Modifier.height(16.dp))
-        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            options.forEach { minutes ->
-                val selected = minutes == selectedMinutes
+        // Header row matching Apple Music sheet typography.
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 6.dp, vertical = 4.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Box(
+                modifier = Modifier
+                    .size(44.dp)
+                    .clip(CircleShape)
+                    .background(Color.White.copy(alpha = 0.14f)),
+                contentAlignment = Alignment.Center,
+            ) {
+                Icon(
+                    imageVector = Icons.Rounded.Bedtime,
+                    contentDescription = null,
+                    tint = Color.White,
+                    modifier = Modifier.size(22.dp),
+                )
+            }
+            Spacer(Modifier.width(13.dp))
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    text = "Sleep Timer",
+                    fontSize = 19.sp,
+                    fontWeight = FontWeight.Bold,
+                    letterSpacing = (-0.3).sp,
+                    color = Color.White,
+                )
+                Text(
+                    text = "Fades out gently and pauses playback",
+                    fontSize = 12.5.sp,
+                    color = Color.White.copy(alpha = 0.58f),
+                )
+            }
+        }
+
+        // Live active countdown card when running.
+        androidx.compose.animation.AnimatedVisibility(visible = isActive) {
+            Column {
+                Spacer(Modifier.height(14.dp))
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .clip(RoundedCornerShape(12.dp))
-                        .background(if (selected) accent else Color.White.copy(alpha = 0.08f))
-                        .clickable(role = Role.Button) { onSelect(minutes) }
+                        .clip(RoundedCornerShape(16.dp))
+                        .background(cardColor)
                         .padding(horizontal = 18.dp, vertical = 14.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = "STOPS IN",
+                            fontSize = 11.sp,
+                            fontWeight = FontWeight.Medium,
+                            letterSpacing = 0.8.sp,
+                            color = Color.White.copy(alpha = 0.52f),
+                        )
+                        Text(
+                            text = formatSleepCountdown(millisLeft ?: 0L),
+                            fontSize = 30.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            letterSpacing = (-0.5).sp,
+                            style = androidx.compose.ui.text.TextStyle(fontFeatureSettings = "tnum"),
+                            color = Color.White,
+                        )
+                    }
+                    Box(
+                        modifier = Modifier
+                            .clip(CircleShape)
+                            .background(Color(0xFFFF453A).copy(alpha = 0.16f))
+                            .clickable(role = Role.Button) { onSelect(null) }
+                            .padding(horizontal = 14.dp, vertical = 8.dp),
+                    ) {
+                        Text(
+                            text = "Turn Off",
+                            fontSize = 13.5.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            color = Color(0xFFFF6961),
+                        )
+                    }
+                }
+            }
+        }
+
+        Spacer(Modifier.height(16.dp))
+
+        // Grouped Apple Music-style duration list card.
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .clip(RoundedCornerShape(16.dp))
+                .background(cardColor),
+        ) {
+            options.forEachIndexed { idx, (minutes, label) ->
+                val selected = isActive && minutes == selectedMinutes
+                val interaction = remember(minutes) { MutableInteractionSource() }
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(52.dp)
+                        .pressScale(interaction, 0.985f)
+                        .clickable(
+                            interactionSource = interaction,
+                            indication = ripple(),
+                            role = Role.RadioButton,
+                        ) { onSelect(minutes) }
+                        .padding(horizontal = 18.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
                     Text(
-                        text = minutes?.let { "$it minutes" } ?: "Off",
-                        style = MaterialTheme.typography.bodyLarge,
+                        text = label,
+                        fontSize = 16.sp,
                         fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
+                        letterSpacing = (-0.2).sp,
                         color = Color.White,
+                        modifier = Modifier.weight(1f),
+                    )
+                    if (selected) {
+                        Icon(
+                            imageVector = SaturnBitChordIcons.Check,
+                            contentDescription = "Selected",
+                            tint = Color.White,
+                            modifier = Modifier.size(19.dp),
+                        )
+                    }
+                }
+                if (idx != options.lastIndex) {
+                    androidx.compose.material3.HorizontalDivider(
+                        modifier = Modifier.padding(start = 18.dp),
+                        thickness = 0.5.dp,
+                        color = dividerColor,
                     )
                 }
             }

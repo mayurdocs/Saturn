@@ -1,5 +1,6 @@
 package com.music.saturn.ui.player
 
+
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -29,6 +30,7 @@ import androidx.compose.material.icons.automirrored.rounded.PlaylistPlay
 import androidx.compose.material.icons.automirrored.rounded.QueueMusic
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.Album
+import androidx.compose.material.icons.rounded.Bedtime
 import androidx.compose.material.icons.rounded.Bookmark
 import androidx.compose.material.icons.rounded.BookmarkBorder
 import androidx.compose.material.icons.rounded.CheckCircle
@@ -39,6 +41,7 @@ import androidx.compose.material.icons.rounded.GraphicEq
 import androidx.compose.material.icons.rounded.Person
 import androidx.compose.material.icons.rounded.Radio
 import androidx.compose.material.icons.rounded.Share
+import androidx.compose.material.icons.rounded.Speed
 import androidx.compose.material.icons.rounded.ThumbUp
 import androidx.compose.material.icons.rounded.ThumbUpOffAlt
 import androidx.compose.material3.AlertDialog
@@ -72,7 +75,9 @@ import com.music.saturn.components.SaturnBitChordIcons
 import com.music.saturn.components.SaturnIconButton
 import com.music.saturn.components.formatDuration
 import com.music.saturn.components.pressScale
+import com.music.saturn.components.SaturnSegmentedRow
 import com.music.saturn.domain.model.Song
+import com.music.saturn.settings.PlaybackSpeedOption
 
 /**
  * Apple Music-style Song Context Sheet (long-press menu & ••• options):
@@ -101,8 +106,13 @@ fun SongActionsSheetContent(
     onOpenOutput: () -> Unit,
     onRemoveFromQueue: () -> Unit,
     onDismissQueue: () -> Unit,
+    sleepTimerMinutes: Int? = null,
+    sleepTimerMillisLeft: Long? = null,
+    onOpenSleepTimer: (() -> Unit)? = null,
+    playbackSpeed: PlaybackSpeedOption? = null,
+    onPlaybackSpeedChange: ((PlaybackSpeedOption) -> Unit)? = null,
 ) {
-    val cardColor = Color(0xFF26262B)
+    val cardColor = Color.White.copy(alpha = 0.09f)
     val dividerColor = Color.White.copy(alpha = 0.08f)
 
     Column(
@@ -268,6 +278,91 @@ fun SongActionsSheetContent(
             }
         }
 
+        // Playback controls card: Sleep Timer & Playback Speed.
+        if (onOpenSleepTimer != null || (playbackSpeed != null && onPlaybackSpeedChange != null)) {
+            Spacer(Modifier.height(12.dp))
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(16.dp))
+                    .background(cardColor),
+            ) {
+                if (onOpenSleepTimer != null) {
+                    val timerLabel = sleepTimerMillisLeft?.takeIf { it > 0L }?.let { formatTimerBadge(it) }
+                        ?: sleepTimerMinutes?.let { "${it}m" }
+                        ?: "Off"
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(52.dp)
+                            .clickable(role = Role.Button, onClick = onOpenSleepTimer)
+                            .padding(horizontal = 18.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.Bedtime,
+                            contentDescription = null,
+                            tint = Color.White.copy(alpha = 0.88f),
+                            modifier = Modifier.size(20.dp),
+                        )
+                        Spacer(Modifier.width(12.dp))
+                        Text(
+                            text = "Sleep Timer",
+                            fontSize = 15.5.sp,
+                            color = Color.White,
+                            modifier = Modifier.weight(1f),
+                        )
+                        Text(
+                            text = timerLabel,
+                            fontSize = 14.sp,
+                            fontWeight = if (sleepTimerMillisLeft != null && sleepTimerMillisLeft > 0L) FontWeight.SemiBold else FontWeight.Normal,
+                            style = androidx.compose.ui.text.TextStyle(fontFeatureSettings = "tnum"),
+                            color = if (sleepTimerMillisLeft != null && sleepTimerMillisLeft > 0L) Color.White else Color.White.copy(alpha = 0.58f),
+                        )
+                    }
+                    if (playbackSpeed != null && onPlaybackSpeedChange != null) {
+                        HorizontalDivider(modifier = Modifier.padding(start = 18.dp), thickness = 0.5.dp, color = dividerColor)
+                    }
+                }
+                if (playbackSpeed != null && onPlaybackSpeedChange != null) {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 16.dp, vertical = 12.dp),
+                    ) {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Icon(
+                                imageVector = Icons.Rounded.Speed,
+                                contentDescription = null,
+                                tint = Color.White.copy(alpha = 0.88f),
+                                modifier = Modifier.size(20.dp),
+                            )
+                            Spacer(Modifier.width(12.dp))
+                            Text(
+                                text = "Playback Speed",
+                                fontSize = 15.5.sp,
+                                color = Color.White,
+                                modifier = Modifier.weight(1f),
+                            )
+                            Text(
+                                text = playbackSpeed.label,
+                                fontSize = 13.5.sp,
+                                fontWeight = FontWeight.Medium,
+                                color = Color.White.copy(alpha = 0.65f),
+                            )
+                        }
+                        Spacer(Modifier.height(10.dp))
+                        SaturnSegmentedRow(
+                            options = PlaybackSpeedOption.entries,
+                            selected = playbackSpeed,
+                            onSelect = onPlaybackSpeedChange,
+                            label = { it.label },
+                        )
+                    }
+                }
+            }
+        }
+
         Spacer(Modifier.height(12.dp))
 
         // Separate Queue actions card
@@ -294,6 +389,14 @@ fun SongActionsSheetContent(
             )
         }
     }
+}
+
+private fun formatTimerBadge(millisLeft: Long): String {
+    val totalSec = ((millisLeft + 999L) / 1000L).coerceAtLeast(0L)
+    val hrs = totalSec / 3600L
+    val mins = (totalSec % 3600L) / 60L
+    val secs = totalSec % 60L
+    return if (hrs > 0L) "%d:%02d:%02d".format(hrs, mins, secs) else "%d:%02d".format(mins, secs)
 }
 
 @Composable

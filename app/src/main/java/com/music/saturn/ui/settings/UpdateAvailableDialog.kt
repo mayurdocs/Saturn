@@ -1,5 +1,6 @@
 package com.music.saturn.ui.settings
 
+
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.FastOutLinearInEasing
 import androidx.compose.animation.core.FastOutSlowInEasing
@@ -96,8 +97,8 @@ fun UpdateAvailableDialog(
 ) {
     val isDark = MaterialTheme.colorScheme.background.luminance() < 0.5f
     val scrimColor = if (isDark) Color.Black.copy(alpha = 0.72f) else Color.Black.copy(alpha = 0.46f)
-    val surface = if (isDark) Color(0xFF141416) else Color(0xFFFFFFFF)
-    val well = if (isDark) Color(0xFF1F1F23) else Color(0xFFF2F2F7)
+    val surface = if (isDark) MaterialTheme.colorScheme.surfaceContainer else Color(0xFFFFFFFF)
+    val well = if (isDark) MaterialTheme.colorScheme.surfaceContainerHigh else Color(0xFFF2F2F7)
     val border = if (isDark) Color.White.copy(alpha = 0.12f) else Color.Black.copy(alpha = 0.08f)
     val ink = if (isDark) Color.White else Color.Black
     val muted = if (isDark) Color.White.copy(alpha = 0.66f) else Color.Black.copy(alpha = 0.60f)
@@ -321,11 +322,13 @@ fun UpdateAvailableDialog(
                                 color = muted,
                             )
                             Spacer(Modifier.height(6.dp))
-                            Text(
-                                text = release.notes,
-                                fontSize = 13.sp,
-                                lineHeight = 19.sp,
-                                color = ink.copy(alpha = 0.88f),
+                            ReleaseNotesText(
+                                markdown = release.notes,
+                                headingColor = ink,
+                                bodyColor = ink.copy(alpha = 0.86f),
+                                dividerColor = border,
+                                codeBgColor = ink.copy(alpha = if (isDark) 0.12f else 0.08f),
+                                compact = true,
                             )
                         }
                     }

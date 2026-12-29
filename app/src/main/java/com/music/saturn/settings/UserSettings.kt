@@ -4,6 +4,12 @@ enum class ThemeMode(val label: String) {
     SYSTEM("System"),
     LIGHT("Light"),
     DARK("Dark"),
+    DYNAMIC("Dynamic"),
+}
+
+enum class ArtworkLayout(val label: String, val summary: String) {
+    FULL_SCREEN("Full Screen", "Immersive edge-to-edge blended artwork"),
+    SQUARE("Square", "Classic 1:1 album cover with rounded corners"),
 }
 
 /**
@@ -42,6 +48,8 @@ enum class CacheLimitOption(val label: String, val maxBytes: Long) {
 
 data class UserSettings(
     val themeMode: ThemeMode = ThemeMode.SYSTEM,
+    val glassMode: Boolean = true,
+    val artworkLayout: ArtworkLayout = ArtworkLayout.FULL_SCREEN,
     val keepScreenOn: Boolean = false,
     val audioQuality: AudioQuality = AudioQuality.AUTO,
     val preloadNextTrack: Boolean = true,
@@ -58,6 +66,8 @@ data class UserSettings(
 interface SettingsRepository {
     val settings: kotlinx.coroutines.flow.Flow<UserSettings>
     suspend fun setThemeMode(mode: ThemeMode)
+    suspend fun setGlassMode(enabled: Boolean)
+    suspend fun setArtworkLayout(layout: ArtworkLayout)
     suspend fun setKeepScreenOn(enabled: Boolean)
     suspend fun setAudioQuality(quality: AudioQuality)
     suspend fun setPreloadNextTrack(enabled: Boolean)

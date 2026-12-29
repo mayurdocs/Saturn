@@ -30,7 +30,9 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -53,8 +55,11 @@ import com.music.saturn.ui.settings.UpdateAvailableDialog
 import com.music.saturn.ui.theme.DefaultAccent
 import com.music.saturn.ui.theme.LocalAmbientSurface
 import com.music.saturn.ui.theme.LocalDynamicAccent
+import com.music.saturn.ui.theme.LocalHazeState
 import com.music.saturn.ui.theme.SaturnTheme
 import com.music.saturn.ui.theme.extractDynamicAccent
+import com.music.saturn.ui.theme.saturnGlassSource
+import dev.chrisbanes.haze.rememberHazeState
 import kotlinx.coroutines.launch
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -70,6 +75,7 @@ fun SaturnApp() {
     val likedSongIds by playerViewModel.likedSongIds.collectAsStateWithLifecycle()
     val userPlaylists by playerViewModel.userPlaylists.collectAsStateWithLifecycle()
     val sleepTimerMinutes by playerViewModel.sleepTimerMinutes.collectAsStateWithLifecycle()
+    val sleepTimerMillisLeft by playerViewModel.sleepTimerMillisLeft.collectAsStateWithLifecycle()
     val lyricsState by playerViewModel.lyrics.collectAsStateWithLifecycle()
     val commentsState by playerViewModel.comments.collectAsStateWithLifecycle()
     val songInfoState by playerViewModel.songInfo.collectAsStateWithLifecycle()
@@ -101,19 +107,45 @@ fun SaturnApp() {
         }
     }
 
-    SaturnTheme(themeMode = settings.themeMode, accentSeed = accentSeed) {
+    SaturnTheme(
+        themeMode = settings.themeMode,
+        glassEnabled = settings.glassMode,
+        accentSeed = accentSeed,
+        hasDynamicArtwork = currentSong != null,
+    ) {
         val navController = rememberNavController()
         val backStackEntry by navController.currentBackStackEntryAsState()
         val currentRoute = backStackEntry?.destination?.route
         val showBottomBars = currentRoute in Routes.mainRoutes
+        val appHazeState = rememberHazeState()
 
         CompositionLocalProvider(
             LocalSongLongPress provides { song -> contextMenuSong = song },
+            LocalHazeState provides appHazeState,
         ) {
+        val isDynamicTheme = settings.themeMode == com.music.saturn.settings.ThemeMode.DYNAMIC
+        val dynamicGlowTop = if (isDynamicTheme && currentSong != null) {
+            accentSeed.copy(alpha = 0.28f)
+        } else {
+            Color.Transparent
+        }
         Box(
             modifier = Modifier
                 .fillMaxSize()
-                .background(MaterialTheme.colorScheme.background),
+                .background(MaterialTheme.colorScheme.background)
+                .then(
+                    if (isDynamicTheme && currentSong != null) {
+                        Modifier.background(
+                            Brush.verticalGradient(
+                                0.0f to dynamicGlowTop,
+                                0.38f to Color.Transparent,
+                                1.0f to Color.Black.copy(alpha = 0.28f),
+                            )
+                        )
+                    } else {
+                        Modifier
+                    }
+                ),
         ) {
             if (!userProfile.hasCompletedOnboarding) {
                 OnboardingScreen(
@@ -162,14 +194,20 @@ fun SaturnApp() {
                     onSignOut = {
                         appScope.launch {
                             container.accountStore.signOut()
-                            container.onAccountSessionChanged(false)
+                            val stillSignedIn = container.accountStore.account.value.isSignedIn
+                            container.onAccountSessionChanged(stillSignedIn)
+                            if (stillSignedIn) {
+                                runCatching { container.syncAccountNow() }
+                            }
                             runCatching { container.musicRepository.homeFeed(forceRefresh = true) }
                         }
                     },
                     onRetuneTaste = {
                         appScope.launch { container.accountStore.reopenOnboarding() }
                     },
-                    modifier = Modifier.fillMaxSize(),
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .saturnGlassSource(appHazeState),
                 )
 
                 // Clean flush Apple Music-style MiniPlayer + Bottom Tab Bar over full-bleed content.
@@ -218,6 +256,7 @@ fun SaturnApp() {
                 ) + fadeOut(tween(150)),
             ) {
                 YouTubeSignInScreen(
+                    switchAccount = connectedAccount.isSignedIn,
                     onSignedIn = { cookie ->
                         showSignInWebView = false
                         appScope.launch {
@@ -252,7 +291,11 @@ fun SaturnApp() {
                     likedIds = likedSongIds,
                     userPlaylists = userPlaylists,
                     quality = settings.audioQuality,
+                    artworkLayout = settings.artworkLayout,
                     sleepTimerMinutes = sleepTimerMinutes,
+                    sleepTimerMillisLeft = sleepTimerMillisLeft,
+                    playbackSpeed = settings.playbackSpeed,
+                    onPlaybackSpeedChange = settingsViewModel::setPlaybackSpeed,
                     onCollapse = playerViewModel::collapse,
                     onTogglePlay = playerViewModel::togglePlayPause,
                     onNext = playerViewModel::skipNext,
@@ -286,10 +329,11 @@ fun SaturnApp() {
                 val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
                 val accent = LocalDynamicAccent.current
                 val songLiked = target.id in likedSongIds
+                val sheetIsDark = MaterialTheme.colorScheme.background.luminance() < 0.5f
                 ModalBottomSheet(
                     onDismissRequest = { contextMenuSong = null },
                     sheetState = sheetState,
-                    containerColor = Color(0xFF1A1A1E),
+                    containerColor = if (sheetIsDark) MaterialTheme.colorScheme.surfaceContainer else Color(0xFF1A1A1E),
                     contentColor = Color.White,
                     shape = RoundedCornerShape(topStart = 24.dp, topEnd = 24.dp),
                 ) {
@@ -343,7 +387,7 @@ fun SaturnApp() {
                         },
                         onOpenOutput = {
                             contextMenuSong = null
-                            navController.navigate(Routes.SETTINGS)
+                            navController.navigateToMainTab(Routes.SETTINGS)
                         },
                         onRemoveFromQueue = { contextMenuSong = null },
                         onDismissQueue = {
@@ -375,10 +419,11 @@ fun SaturnApp() {
 
             playlistPickerSong?.let { target ->
                 val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+                val sheetIsDark = MaterialTheme.colorScheme.background.luminance() < 0.5f
                 ModalBottomSheet(
                     onDismissRequest = { playlistPickerSong = null },
                     sheetState = sheetState,
-                    containerColor = Color(0xFF1A1A1E),
+                    containerColor = if (sheetIsDark) MaterialTheme.colorScheme.surfaceContainer else Color(0xFF1A1A1E),
                     contentColor = Color.White,
                     shape = RoundedCornerShape(topStart = 24.dp, topEnd = 24.dp),
                 ) {

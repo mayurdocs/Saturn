@@ -17,6 +17,7 @@ import androidx.media3.common.PlaybackException
 import androidx.media3.common.PlaybackParameters
 import androidx.media3.common.Player
 import androidx.media3.common.util.UnstableApi
+import androidx.media3.datasource.DefaultDataSource
 import androidx.media3.datasource.HttpDataSource
 import androidx.media3.exoplayer.DecoderReuseEvaluation
 import androidx.media3.exoplayer.DefaultLoadControl
@@ -102,8 +103,30 @@ class BitChordMedia3Engine(
     private val _sleepTimerMillisLeft = MutableStateFlow<Long?>(null)
     override val sleepTimerMillisLeft: StateFlow<Long?> = _sleepTimerMillisLeft.asStateFlow()
 
+    private val ytHistoryReporter = YouTubeHistoryReporter(
+        scope = scope,
+        onMeaningfulPlayReported = {
+            // Keep Home feed strictly manual-refresh; history cache is already invalidated
+            // inside YouTubeHistoryReporter so the next user swipe fetches fresh recommendations.
+        },
+    )
+
+    fun onAccountSessionChanged() {
+        ytHistoryReporter.onSessionChanged()
+    }
+
     private val audioDataSourceFactory = audioCache.createDataSourceFactory()
+    private val localDataSourceFactory = DefaultDataSource.Factory(appContext)
     private val videoDataSourceFactory = audioCache.createVideoDataSourceFactory()
+
+    private fun isLocalUri(url: String): Boolean =
+        url.startsWith("content://") || url.startsWith("file://")
+
+    private fun buildAudioSource(song: Song, url: String): ProgressiveMediaSource {
+        val factory = if (isLocalUri(url)) localDataSourceFactory else audioDataSourceFactory
+        return ProgressiveMediaSource.Factory(factory, extractorsFactory)
+            .createMediaSource(buildMediaItem(song, url))
+    }
     private val extractorsFactory = DefaultExtractorsFactory()
         .setConstantBitrateSeekingEnabled(true)
 
@@ -273,7 +296,14 @@ class BitChordMedia3Engine(
                     isBuffering = if (isPlaying) false else it.isBuffering,
                 )
             }
-            if (!isPlaying) persistStateAsync()
+            if (isPlaying) {
+                val durMs = player.duration.takeIf { d -> d != C.TIME_UNSET && d > 0L }
+                    ?: (curSong.durationSeconds * 1000L)
+                ytHistoryReporter.onTrackPlaying(curSong.videoId, durMs)
+            } else {
+                ytHistoryReporter.onTrackPaused()
+                persistStateAsync()
+            }
         }
 
         override fun onPlaybackStateChanged(playbackState: Int) {
@@ -691,6 +721,10 @@ class BitChordMedia3Engine(
             .coerceAtLeast(0L)
         val durationMs = activeOutcomeDurationMs.takeIf { it > 0L } ?: _state.value.durationMs
         activeOutcomeSong = null
+        ytHistoryReporter.onTrackEndedOrChanged(
+            videoId = song.videoId,
+            completed = !wasUserSkip && (durationMs <= 0L || listenedMs >= (durationMs * 0.80f).toLong()),
+        )
         brain?.recordPlaybackOutcome(
             song = song,
             listenedMs = listenedMs,
@@ -799,6 +833,7 @@ class BitChordMedia3Engine(
         val snap = _state.value
         if (!snap.radioEnabled || snap.queue.size - currentIndex > 3 || radioJob?.isActive == true) return
         val tailSeed = snap.queue.lastOrNull() ?: return
+        if (tailSeed.isLocal) return
         val existingIds = snap.queue.map { it.id }.toSet()
         radioJob = scope.launch {
             val additions = fetchSmartRadio(tailSeed, isMixMode = false, excludeIds = existingIds)
@@ -1157,6 +1192,34 @@ class BitChordMedia3Engine(
         perfLog("tap_start song=${song.id} gen=$myGen cached=$cachedAtTap video=$keepVideo")
 
         loadJob = scope.launch {
+            // Fast-path for device-stored local audio files (content:// / file://).
+            val localUri = song.localUri?.takeIf { it.isNotBlank() }
+            if (localUri != null) {
+                currentResolvedUrl = localUri
+                bufferingSinceMs = SystemClock.elapsedRealtime()
+                lastWatchdogPosMs = -1L
+                _state.update {
+                    it.copy(
+                        isVideoMode = false,
+                        isVideoLoading = false,
+                        videoError = null,
+                        format = PlaybackFormat(
+                            codec = "Local",
+                            mimeType = "audio/*",
+                            container = "Device",
+                            bitrateKbps = 0,
+                            sampleRateHz = 0,
+                            isCached = true,
+                        ),
+                    )
+                }
+                player.setMediaSource(buildAudioSource(song, localUri), seekToMs.coerceAtLeast(0L))
+                player.prepare()
+                player.playWhenReady = pendingAutoPlay
+                lastLoudnessGainDb = null
+                return@launch
+            }
+
             val videoId = song.videoId?.takeIf { it.isNotBlank() }
             if (videoId == null) {
                 if (myGen == generation) {
@@ -1949,7 +2012,9 @@ class BitChordMedia3Engine(
         val nextIdx = resolveNextIndex(snap, includeRepeatOne = false) ?: return
         val nextSong = snap.queue.getOrNull(nextIdx) ?: return
         if (nextSong.id == curSong.id) return
-        val nextUrl = preloadedUrl?.takeIf { preloadedSongId == nextSong.id } ?: return
+        val nextUrl = nextSong.localUri?.takeIf { it.isNotBlank() }
+            ?: preloadedUrl?.takeIf { preloadedSongId == nextSong.id }
+            ?: return
 
         // BitChord-style pre-warming: load incoming track onto standby deck BEFORE the fade starts
         // so the volume ramp starts on the exact millisecond with zero buffering silence!
@@ -1960,7 +2025,7 @@ class BitChordMedia3Engine(
             deck.setPlaybackSpeed(_state.value.speed)
             deck.volume = 0f
             deck.playWhenReady = false
-            deck.setMediaItem(buildMediaItem(nextSong, nextUrl), 0L)
+            deck.setMediaSource(buildAudioSource(nextSong, nextUrl), 0L)
             deck.prepare()
             perfLog("crossfade_prewarm song=${nextSong.id} remainingMs=$remainingMs")
             return
@@ -2079,7 +2144,7 @@ class BitChordMedia3Engine(
                     crossfadeWarmedSongId = nextSong.id
                     deck.setPlaybackSpeed(_state.value.speed)
                     deck.volume = 0f
-                    deck.setMediaItem(buildMediaItem(nextSong, nextUrl), 0L)
+                    deck.setMediaSource(buildAudioSource(nextSong, nextUrl), 0L)
                     deck.prepare()
                 }
                 deck.playWhenReady = true
@@ -2219,6 +2284,11 @@ class BitChordMedia3Engine(
                         crossfadeTargetSong = null,
                         lastCrossfadedSongId = nextSong.id,
                     )
+                }
+                if (livePlaying) {
+                    val nextDurMs = player.duration.takeIf { d -> d != C.TIME_UNSET && d > 0L }
+                        ?: (nextSong.durationSeconds * 1000L)
+                    ytHistoryReporter.onTrackPlaying(nextSong.videoId, nextDurMs)
                 }
 
                 // Post-swap guard: if an OEM focus handoff briefly pauses the promoted deck, resume immediately!

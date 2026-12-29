@@ -353,7 +353,7 @@ fun BitChordLyricsPanel(
                     overflow = TextOverflow.Ellipsis,
                 )
                 Text(
-                    text = song.artistName.uppercase(Locale.getDefault()),
+                    text = song.artistName.uppercase(androidx.compose.ui.platform.LocalLocale.current.platformLocale),
                     fontSize = 12.5.sp,
                     letterSpacing = 0.4.sp,
                     fontWeight = FontWeight.Medium,

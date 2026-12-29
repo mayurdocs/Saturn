@@ -7,6 +7,7 @@ import androidx.lifecycle.viewModelScope
 import androidx.lifecycle.viewmodel.initializer
 import androidx.lifecycle.viewmodel.viewModelFactory
 import com.music.saturn.SaturnApplication
+import com.music.saturn.settings.ArtworkLayout
 import com.music.saturn.settings.AudioQuality
 import com.music.saturn.settings.CacheLimitOption
 import com.music.saturn.settings.CrossfadeOption
@@ -46,6 +47,10 @@ class SettingsViewModel(
     }
 
     fun setThemeMode(mode: ThemeMode) = launchSetting { settingsRepository.setThemeMode(mode) }
+
+    fun setGlassMode(enabled: Boolean) = launchSetting { settingsRepository.setGlassMode(enabled) }
+
+    fun setArtworkLayout(layout: ArtworkLayout) = launchSetting { settingsRepository.setArtworkLayout(layout) }
 
     fun setKeepScreenOn(enabled: Boolean) = launchSetting { settingsRepository.setKeepScreenOn(enabled) }
 

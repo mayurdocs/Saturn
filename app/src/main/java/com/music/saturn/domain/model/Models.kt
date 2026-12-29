@@ -25,11 +25,15 @@ data class Song(
     val moods: List<String> = emptyList(),
     val explicit: Boolean = false,
     val lyrics: String? = null,
-    /** YouTube video id for live tracks; null for the bundled Phase 1 sample catalog. */
+    /** YouTube video id for live tracks; null for local/sample tracks. */
     val videoId: String? = null,
+    /** Android MediaStore content:// URI for audio files stored locally on the device. */
+    val localUri: String? = null,
     /** Individual credited artists (for 2–3+ clickable artist links in the player). */
     val artists: List<SongArtist> = emptyList(),
-)
+) {
+    val isLocal: Boolean get() = !localUri.isNullOrBlank()
+}
 
 data class Album(
     val id: String,

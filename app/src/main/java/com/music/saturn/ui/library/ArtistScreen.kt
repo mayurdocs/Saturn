@@ -1,5 +1,6 @@
 package com.music.saturn.ui.library
 
+
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.spring
@@ -626,7 +627,7 @@ fun ArtistScreen(
                                         .fillMaxWidth()
                                         .padding(horizontal = 20.dp, vertical = 28.dp)
                                         .clip(RoundedCornerShape(18.dp))
-                                        .background(if (isDark) Color(0xFF1C1C1E) else Color(0xFFF2F2F7))
+                                        .background(if (isDark) MaterialTheme.colorScheme.surfaceContainer else Color(0xFFF2F2F7))
                                         .clickable(role = Role.Button) { bioExpanded = !bioExpanded }
                                         .padding(18.dp),
                                 ) {

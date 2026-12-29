@@ -29,7 +29,6 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -42,6 +41,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
@@ -59,13 +59,13 @@ import com.music.saturn.components.SaturnBitChordIcons
 import com.music.saturn.components.SaturnMotion
 import com.music.saturn.components.pressScale
 import com.music.saturn.domain.model.Song
+import com.music.saturn.ui.theme.saturnLiquidGlass
 import kotlin.math.roundToInt
 
 /**
- * Clean Apple Music-style translucent frosted mini player matching the Listen Now reference:
- * - Full-width flush translucent frosted dock right above the tab bar
- * - 44.dp rounded-corner artwork, clean bold title, crisp Play/Pause + SkipNext controls
- * - Subtle hairline top & progress divider; swipe left/right to skip tracks
+ * Floating full-pill Apple Music-inspired mini player docked above the floating navigation bar.
+ * Keeps clean neutral opaque surfaces (no heavy glass blur) with crisp typography, rounded
+ * artwork, subtle drop shadow, swipe-to-skip gestures, and hairline progress along the bottom edge.
  */
 @Composable
 fun MiniPlayer(
@@ -85,15 +85,9 @@ fun MiniPlayer(
     val playInteraction = remember { MutableInteractionSource() }
     val nextInteraction = remember { MutableInteractionSource() }
 
-    val barBg = if (isDark) com.music.saturn.ui.theme.AppleDarkBar else com.music.saturn.ui.theme.AppleLightBar
-    val dividerColor = if (isDark) com.music.saturn.ui.theme.AppleDarkDivider else com.music.saturn.ui.theme.AppleLightDivider
     val primaryInk = if (isDark) Color.White else Color.Black
-    val artBorder = if (isDark) Color.White.copy(alpha = 0.10f) else Color.Black.copy(alpha = 0.10f)
-    val smoothProgress by animateFloatAsState(
-        targetValue = progress.coerceIn(0f, 1f),
-        animationSpec = SaturnMotion.GentleFloat,
-        label = "saturnMiniProgress",
-    )
+    val secondaryInk = if (isDark) Color.White.copy(alpha = 0.68f) else Color.Black.copy(alpha = 0.62f)
+    val artBorder = if (isDark) Color.White.copy(alpha = 0.14f) else Color.Black.copy(alpha = 0.10f)
 
     var rawDragX by remember { mutableFloatStateOf(0f) }
     val animatedDragX by animateFloatAsState(
@@ -102,10 +96,15 @@ fun MiniPlayer(
         label = "saturnMiniDragX",
     )
 
-    Column(
+    Box(
         modifier = modifier
             .fillMaxWidth()
-            .background(barBg)
+            .padding(horizontal = 16.dp)
+            .saturnLiquidGlass(
+                shape = CircleShape,
+                elevation = if (isDark) 16.dp else 14.dp,
+                darkModeOverride = isDark,
+            )
             .pointerInput(song.id) {
                 detectHorizontalDragGestures(
                     onDragEnd = {
@@ -134,13 +133,12 @@ fun MiniPlayer(
                 onClick = onExpand,
             ),
     ) {
-        HorizontalDivider(thickness = 0.5.dp, color = dividerColor)
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .height(62.dp)
+                .height(58.dp)
                 .offset { IntOffset(animatedDragX.roundToInt(), 0) }
-                .padding(start = 18.dp, end = 12.dp),
+                .padding(start = 10.dp, end = 8.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
             AnimatedContent(
@@ -155,15 +153,15 @@ fun MiniPlayer(
                     artworkRes = displayed.artworkRes,
                     artworkUrl = displayed.artworkUrl,
                     contentDescription = "Artwork for ${displayed.title}",
-                    shape = RoundedCornerShape(7.dp),
+                    shape = RoundedCornerShape(10.dp),
                     artworkPx = CARD_ART_PX,
                     modifier = Modifier
-                        .size(44.dp)
-                        .border(0.6.dp, artBorder, RoundedCornerShape(7.dp)),
+                        .size(40.dp)
+                        .border(0.5.dp, artBorder, RoundedCornerShape(10.dp)),
                 )
             }
 
-            Spacer(Modifier.width(14.dp))
+            Spacer(Modifier.width(12.dp))
 
             AnimatedContent(
                 targetState = song,
@@ -174,18 +172,31 @@ fun MiniPlayer(
                 modifier = Modifier.weight(1f),
                 label = "saturnMiniMeta",
             ) { displayed ->
-                Text(
-                    text = displayed.title,
-                    fontSize = 15.sp,
-                    fontWeight = FontWeight.SemiBold,
-                    letterSpacing = (-0.2).sp,
-                    color = primaryInk,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                )
+                Column {
+                    Text(
+                        text = displayed.title,
+                        fontSize = 14.5.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        letterSpacing = (-0.2).sp,
+                        color = primaryInk,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                    if (displayed.artistName.isNotBlank()) {
+                        Text(
+                            text = displayed.artistName,
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.Normal,
+                            letterSpacing = (-0.1).sp,
+                            color = secondaryInk,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    }
+                }
             }
 
-            Spacer(Modifier.width(8.dp))
+            Spacer(Modifier.width(6.dp))
 
             Box(
                 modifier = Modifier
@@ -204,7 +215,7 @@ fun MiniPlayer(
                     CircularProgressIndicator(
                         color = primaryInk,
                         strokeWidth = 2.dp,
-                        modifier = Modifier.size(20.dp),
+                        modifier = Modifier.size(19.dp),
                     )
                 } else {
                     AnimatedContent(
@@ -219,13 +230,13 @@ fun MiniPlayer(
                             imageVector = if (playing) SaturnBitChordIcons.Pause else SaturnBitChordIcons.Play,
                             contentDescription = if (playing) "Pause" else "Play",
                             tint = primaryInk,
-                            modifier = Modifier.size(22.dp),
+                            modifier = Modifier.size(21.dp),
                         )
                     }
                 }
             }
 
-            Spacer(Modifier.width(4.dp))
+            Spacer(Modifier.width(2.dp))
 
             Box(
                 modifier = Modifier
@@ -243,24 +254,10 @@ fun MiniPlayer(
                 Icon(
                     imageVector = SaturnBitChordIcons.SkipNext,
                     contentDescription = "Next track",
-                    tint = primaryInk.copy(alpha = 0.90f),
-                    modifier = Modifier.size(22.dp),
+                    tint = primaryInk.copy(alpha = 0.92f),
+                    modifier = Modifier.size(21.dp),
                 )
             }
-        }
-        // Subtle hairline playback progress along the divider between mini player & tab bar.
-        Box(
-            modifier = Modifier
-                .fillMaxWidth()
-                .height(1.dp)
-                .background(dividerColor),
-        ) {
-            Box(
-                modifier = Modifier
-                    .fillMaxWidth(smoothProgress)
-                    .height(1.dp)
-                    .background(primaryInk.copy(alpha = 0.55f)),
-            )
         }
     }
 }

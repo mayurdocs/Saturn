@@ -21,6 +21,8 @@ class DataStoreSettingsRepository(
 
     private object Keys {
         val themeMode = stringPreferencesKey("theme_mode")
+        val glassMode = booleanPreferencesKey("glass_mode")
+        val artworkLayout = stringPreferencesKey("artwork_layout")
         val keepScreenOn = booleanPreferencesKey("keep_screen_on")
         val audioQuality = stringPreferencesKey("audio_quality")
         val preloadNextTrack = booleanPreferencesKey("preload_next_track")
@@ -40,6 +42,8 @@ class DataStoreSettingsRepository(
             val defaults = UserSettings()
             UserSettings(
                 themeMode = prefs[Keys.themeMode].toEnum(defaults.themeMode),
+                glassMode = prefs[Keys.glassMode] ?: defaults.glassMode,
+                artworkLayout = prefs[Keys.artworkLayout].toEnum(defaults.artworkLayout),
                 keepScreenOn = prefs[Keys.keepScreenOn] ?: defaults.keepScreenOn,
                 audioQuality = prefs[Keys.audioQuality].toEnum(defaults.audioQuality),
                 preloadNextTrack = prefs[Keys.preloadNextTrack] ?: defaults.preloadNextTrack,
@@ -56,6 +60,14 @@ class DataStoreSettingsRepository(
 
     override suspend fun setThemeMode(mode: ThemeMode) {
         context.saturnDataStore.edit { it[Keys.themeMode] = mode.name }
+    }
+
+    override suspend fun setGlassMode(enabled: Boolean) {
+        context.saturnDataStore.edit { it[Keys.glassMode] = enabled }
+    }
+
+    override suspend fun setArtworkLayout(layout: ArtworkLayout) {
+        context.saturnDataStore.edit { it[Keys.artworkLayout] = layout.name }
     }
 
     override suspend fun setKeepScreenOn(enabled: Boolean) {

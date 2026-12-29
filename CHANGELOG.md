@@ -2,6 +2,26 @@
 
 All notable changes to Saturn are documented in this file.
 
+## [1.0.2] — Dynamic Theme, Liquid Glass, Local Songs & Account Polish
+
+### Added
+- **Dynamic Theme Mode:** Artwork-driven deep jewel-toned background and hairline-rimmed elevated cards across the entire app (keeps `Light` and `Dark` unchanged).
+- **Liquid Glass Toggle:** Opt-in `26 dp` GPU-accelerated frosted blur (`HazeBlur`) with dual-stop specular rims on floating controls.
+- **Local Songs (`Library → Local`):** Background `MediaStore` auto-scan on app open and resume, runtime permission flow, `Play` / `Shuffle` / `Rescan`, and direct `content://` Media3 playback.
+- **Full Player Artwork Layout:** Switchable **Full Screen** vs **Square** `1:1` rounded cover art persisted in DataStore.
+- **Icon-Only Floating Capsule Navigation:** Fluid GPU-translated spring pill with detached circular Search button; cleaned mini player.
+- **YouTube Music Playback History Reporting:** Sends real playback tracking pings when signed in (`YouTubeHistoryReporter`).
+- **Styled Markdown Release Notes Renderer:** Shared `ReleaseNotesText` component rendering headings, **bold**, *italic*, `` `inline code` ``, bullets, numbered lists, and dividers in both `UpdateAvailableDialog` and `UpdatesScreen`.
+
+### Fixed & Improved
+- Fixed **Google Accounts** displaying duplicate rows for brand channels sharing 1 Gmail via `SAPISID` fingerprint deduplication and real Gmail extraction (`googleAccountHeaderRenderer.email`).
+- Fixed round-trip brand channel switching (`Channel A ↔ Channel B`) using exact `selectedChannelKey` matching.
+- Fixed overlapping text glitch above **View Releases on GitHub** in `UpdatesScreen` and `AboutScreen` (`StaggeredEntrance` `Box` wrappers).
+- Enforced **manual-only swipe-to-refresh** for Home feed (removed automatic `ON_RESUME`, history/like observer, and post-play refresh triggers).
+- Rebuilt **Full Player Song Info** sheet with verified live spec badges, monochrome icon rows, and nested-scroll dismiss guard.
+- Removed redundant Update row from **About Saturn**, removed Night Mode from Full Player menu, added live Sleep Timer countdown pill, marquee titles, and clickable horizontal scrolling artist credits.
+- Removed unused `haze-glass` dependency and cleaned compiler warnings.
+
 ## [1.0.1] — Two-Engine Home Recommendations, Auto-Update Dialog & APK Optimization
 
 ### Added

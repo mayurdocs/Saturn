@@ -15,7 +15,9 @@ import com.music.saturn.MainActivity
 import com.music.saturn.SaturnApplication
 import com.music.saturn.domain.model.Song
 import com.music.saturn.settings.UserSettings
+import com.music.saturn.ui.theme.DefaultAccent
 import com.music.saturn.ui.theme.SaturnTheme
+import com.music.saturn.ui.theme.extractDynamicAccent
 
 /**
  * Dedicated full-screen Android Activity presenting Saturn's Apple Music-style
@@ -31,6 +33,15 @@ class ReplayActivity : ComponentActivity() {
         setContent {
             val settings by container.settingsRepository.settings
                 .collectAsStateWithLifecycle(initialValue = UserSettings())
+            val playerState by container.playbackEngine.state.collectAsStateWithLifecycle()
+            val currentSong = playerState.currentSong
+            var accentSeed by remember { mutableStateOf(DefaultAccent) }
+            LaunchedEffect(currentSong?.id, currentSong?.artworkUrl, currentSong?.artworkRes) {
+                if (currentSong != null) {
+                    extractDynamicAccent(this@ReplayActivity, currentSong.artworkUrl, currentSong.artworkRes)
+                        ?.let { accentSeed = it }
+                }
+            }
             val snapshot = remember { container.recommendationBrain.getReplaySnapshot() }
             var resolvedSongs by remember { mutableStateOf<List<Song>>(emptyList()) }
 
@@ -40,7 +51,12 @@ class ReplayActivity : ComponentActivity() {
                 }.getOrDefault(emptyList())
             }
 
-            SaturnTheme(themeMode = settings.themeMode) {
+            SaturnTheme(
+                themeMode = settings.themeMode,
+                glassEnabled = settings.glassMode,
+                accentSeed = accentSeed,
+                hasDynamicArtwork = currentSong != null,
+            ) {
                 ReplayScreen(
                     snapshot = snapshot,
                     resolvedSongs = resolvedSongs,

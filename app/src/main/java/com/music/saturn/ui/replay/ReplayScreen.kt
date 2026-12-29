@@ -1,5 +1,6 @@
 package com.music.saturn.ui.replay
 
+
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
@@ -78,8 +79,8 @@ fun ReplayScreen(
     modifier: Modifier = Modifier,
 ) {
     val isDark = MaterialTheme.colorScheme.background.luminance() < 0.5f
-    val groupedBg = if (isDark) Color(0xFF000000) else Color(0xFFF2F2F7)
-    val cardBg = if (isDark) Color(0xFF1C1C1E) else Color(0xFFFFFFFF)
+    val groupedBg = if (isDark) MaterialTheme.colorScheme.background else Color(0xFFF2F2F7)
+    val cardBg = if (isDark) MaterialTheme.colorScheme.surfaceContainer else Color(0xFFFFFFFF)
     val ink = MaterialTheme.colorScheme.onBackground
     val muted = MaterialTheme.colorScheme.onSurfaceVariant
     val divider = if (isDark) Color.White.copy(alpha = 0.08f) else Color.Black.copy(alpha = 0.08f)
@@ -497,7 +498,7 @@ fun ReplayScreen(
                                 Spacer(Modifier.height(8.dp))
                                 snapshot.topSongs.forEachIndexed { idx, sig ->
                                     val matched = resolvedSongs.firstOrNull { it.id == sig.songId }
-                                    val completion = sig.avgCompletion.toFloat().coerceIn(0f, 1f)
+                                    val completion = sig.avgCompletion.coerceIn(0f, 1f)
                                     Row(
                                         modifier = Modifier
                                             .fillMaxWidth()

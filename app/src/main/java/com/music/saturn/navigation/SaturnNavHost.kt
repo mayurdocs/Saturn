@@ -44,6 +44,7 @@ import com.music.saturn.ui.search.CategoryScreen
 import com.music.saturn.ui.search.SearchScreen
 import com.music.saturn.ui.search.SearchViewModel
 import kotlinx.coroutines.launch
+import com.music.saturn.ui.profile.ProfileScreen
 import com.music.saturn.ui.settings.AboutScreen
 import com.music.saturn.ui.settings.SettingsScreen
 import com.music.saturn.ui.settings.SettingsViewModel
@@ -91,7 +92,7 @@ fun SaturnNavHost(
                 onSelectMood = viewModel::onSelectMood,
                 onRefresh = viewModel::refresh,
                 onAppResume = viewModel::onAppResume,
-                onOpenSettings = { navController.navigate(Routes.SETTINGS) },
+                onOpenSettings = { navController.navigate(Routes.PROFILE) },
                 onOpenSearch = { navController.navigateToMainTab(Routes.SEARCH) },
                 onOpenLibrary = { navController.navigateToMainTab(Routes.LIBRARY) },
                 onOpenCollection = { type, id -> navController.navigate(Routes.collection(type, id)) },
@@ -142,13 +143,17 @@ fun SaturnNavHost(
                 onOpenCollection = { type, id -> navController.navigate(Routes.collection(type, id)) },
                 onOpenHistory = { navController.navigate(Routes.HISTORY) },
                 onOpenReplay = { ctx.startActivity(Intent(ctx, ReplayActivity::class.java)) },
+                onRescanLocal = viewModel::onRescanLocal,
                 onCreatePlaylist = { title, desc ->
                     navScope.launch {
                         val created = container.userPlaylistStore.createPlaylist(title, initialSong = null, description = desc)
                         navController.navigate(Routes.userPlaylist(created.id))
                     }
                 },
-                onSongClick = { song, _ -> playerViewModel.playSongWithRadio(song) },
+                onSongClick = { song, list ->
+                    if (song.isLocal) playerViewModel.selectSong(song, list)
+                    else playerViewModel.playSongWithRadio(song)
+                },
             )
         }
 
@@ -225,21 +230,97 @@ fun SaturnNavHost(
         }
 
         composable(
-            route = Routes.SETTINGS,
+            route = Routes.PROFILE,
             enterTransition = {
                 slideInHorizontally(tween(300, easing = FastOutSlowInEasing)) { it / 4 } +
                     fadeIn(tween(240, easing = FastOutSlowInEasing))
             },
-            exitTransition = {
-                fadeOut(tween(180))
-            },
-            popEnterTransition = {
-                fadeIn(tween(220))
-            },
+            exitTransition = { fadeOut(tween(180)) },
+            popEnterTransition = { fadeIn(tween(220)) },
             popExitTransition = {
                 slideOutHorizontally(tween(260, easing = FastOutSlowInEasing)) { it / 4 } +
                     fadeOut(tween(180))
             },
+        ) {
+            val ctx = LocalContext.current
+            val container = remember(ctx) { (ctx.applicationContext as SaturnApplication).container }
+            val userProfile by container.accountStore.profile.collectAsStateWithLifecycle()
+            val savedAccounts by container.accountStore.savedAccounts.collectAsStateWithLifecycle()
+            val scope = androidx.compose.runtime.rememberCoroutineScope()
+            var channels by remember { mutableStateOf<List<com.music.bitchord.data.model.AccountChannel>>(emptyList()) }
+            var isLoadingChannels by remember { mutableStateOf(false) }
+            var isSwitchingChannel by remember { mutableStateOf(false) }
+            var statusMessage by remember { mutableStateOf<String?>(null) }
+
+            LaunchedEffect(connectedAccount.isSignedIn, connectedAccount.cookie) {
+                if (!connectedAccount.isSignedIn) {
+                    channels = emptyList()
+                    isLoadingChannels = false
+                    return@LaunchedEffect
+                }
+                isLoadingChannels = true
+                runCatching { container.accountStore.ensureEmailsPopulated() }
+                channels = runCatching { container.accountStore.loadAccountChannels() }.getOrDefault(emptyList())
+                isLoadingChannels = false
+            }
+
+            ProfileScreen(
+                connectedAccount = connectedAccount,
+                savedAccounts = savedAccounts,
+                localUserName = userProfile.name,
+                channels = channels,
+                isLoadingChannels = isLoadingChannels,
+                isSwitchingChannel = isSwitchingChannel,
+                statusMessage = statusMessage,
+                onBack = { navController.popBackStack() },
+                onSwitchAccount = { acc ->
+                    if (!isSwitchingChannel) {
+                        isSwitchingChannel = true
+                        channels = emptyList()
+                        isLoadingChannels = true
+                        statusMessage = "Switching to ${acc.googleAccountLabel}…"
+                        scope.launch {
+                            runCatching { container.accountStore.switchSavedAccount(acc) }
+                            runCatching { container.onAccountSessionChanged(true) }
+                            runCatching { container.accountStore.ensureEmailsPopulated() }
+                            channels = runCatching { container.accountStore.loadAccountChannels() }.getOrDefault(emptyList())
+                            isLoadingChannels = false
+                            runCatching { container.syncAccountNow() }
+                            runCatching { container.musicRepository.homeFeed(forceRefresh = true) }
+                            statusMessage = "Switched to ${acc.googleAccountLabel}"
+                            isSwitchingChannel = false
+                        }
+                    }
+                },
+                onSwitchChannel = { channel ->
+                    if (!isSwitchingChannel) {
+                        isSwitchingChannel = true
+                        statusMessage = "Switching to ${channel.name}…"
+                        scope.launch {
+                            runCatching { container.accountStore.switchChannel(channel) }
+                            runCatching { container.onAccountSessionChanged(true) }
+                            runCatching { container.syncAccountNow() }
+                            runCatching { container.musicRepository.homeFeed(forceRefresh = true) }
+                            statusMessage = "Active channel: ${channel.name}"
+                            isSwitchingChannel = false
+                        }
+                    }
+                },
+                onAddOrSwitchAccount = onOpenSignIn,
+                onSignOut = {
+                    statusMessage = null
+                    channels = emptyList()
+                    onSignOut()
+                },
+            )
+        }
+
+        composable(
+            route = Routes.SETTINGS,
+            enterTransition = { fadeIn(tween(220, easing = FastOutSlowInEasing)) },
+            exitTransition = { fadeOut(tween(160)) },
+            popEnterTransition = { fadeIn(tween(200)) },
+            popExitTransition = { fadeOut(tween(160)) },
         ) {
             val settings by settingsViewModel.settings.collectAsStateWithLifecycle()
             val cacheSize by settingsViewModel.cacheSizeLabel.collectAsStateWithLifecycle()
@@ -247,6 +328,7 @@ fun SaturnNavHost(
             LaunchedEffect(Unit) { settingsViewModel.refreshCacheInfo() }
             val ctx = LocalContext.current
             val container = remember(ctx) { (ctx.applicationContext as SaturnApplication).container }
+            val updateState by container.updateManager.state.collectAsStateWithLifecycle()
             val syncScope = androidx.compose.runtime.rememberCoroutineScope()
             var isSyncing by remember { mutableStateOf(false) }
             var syncMsg by remember { mutableStateOf<String?>(null) }
@@ -275,9 +357,14 @@ fun SaturnNavHost(
                 syncStatusMessage = syncMsg,
                 onRetuneTaste = onRetuneTaste,
                 onOpenReplay = { ctx.startActivity(Intent(ctx, ReplayActivity::class.java)) },
+                onOpenUpdates = { navController.navigate(Routes.UPDATES) },
                 onOpenAbout = { navController.navigate(Routes.ABOUT) },
                 onBack = { navController.popBackStack() },
+                showBackButton = false,
+                updateAvailable = updateState.hasUpdateBadge,
                 onThemeChange = settingsViewModel::setThemeMode,
+                onGlassModeChange = settingsViewModel::setGlassMode,
+                onArtworkLayoutChange = settingsViewModel::setArtworkLayout,
                 onKeepScreenOnChange = settingsViewModel::setKeepScreenOn,
                 onAudioQualityChange = settingsViewModel::setAudioQuality,
                 onPreloadNextChange = settingsViewModel::setPreloadNextTrack,
@@ -307,12 +394,7 @@ fun SaturnNavHost(
                     fadeOut(tween(180))
             },
         ) {
-            val ctx = LocalContext.current
-            val container = remember(ctx) { (ctx.applicationContext as SaturnApplication).container }
-            val updateState by container.updateManager.state.collectAsStateWithLifecycle()
             AboutScreen(
-                updateAvailable = updateState.hasUpdateBadge,
-                onOpenUpdates = { navController.navigate(Routes.UPDATES) },
                 onBack = { navController.popBackStack() },
             )
         }

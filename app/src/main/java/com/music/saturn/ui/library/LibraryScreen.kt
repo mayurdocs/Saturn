@@ -1,5 +1,8 @@
 package com.music.saturn.ui.library
 
+
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.spring
@@ -40,9 +43,15 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.QueueMusic
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.Album
+import androidx.compose.material.icons.rounded.FolderOpen
 import androidx.compose.material.icons.rounded.KeyboardArrowDown
+import androidx.compose.material.icons.rounded.LibraryMusic
 import androidx.compose.material.icons.rounded.Person
+import androidx.compose.material.icons.rounded.PlayArrow
+import androidx.compose.material.icons.rounded.Refresh
+import androidx.compose.material.icons.rounded.Shuffle
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.HorizontalDivider
@@ -70,11 +79,14 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.music.bitchord.data.model.CARD_ART_PX
+import com.music.saturn.backend.LocalMusicStore
 import com.music.saturn.components.AlbumCard
 import com.music.saturn.components.EmptyState
 import com.music.saturn.components.SaturnArtwork
 import com.music.saturn.components.SaturnBitChordIcons
+import com.music.saturn.components.SaturnCapsule
 import com.music.saturn.components.SaturnMotion
+import com.music.saturn.components.SongRow
 import com.music.saturn.components.StaggeredEntrance
 import com.music.saturn.components.pressScale
 import com.music.saturn.components.songClickable
@@ -91,6 +103,7 @@ fun LibraryScreen(
     onOpenCollection: (type: String, id: String) -> Unit,
     onOpenHistory: () -> Unit = {},
     onOpenReplay: () -> Unit = {},
+    onRescanLocal: () -> Unit = {},
     onCreatePlaylist: (title: String, description: String) -> Unit = { _, _ -> },
     onSongClick: (Song, List<Song>) -> Unit,
     modifier: Modifier = Modifier,
@@ -100,11 +113,18 @@ fun LibraryScreen(
     val isDark = MaterialTheme.colorScheme.background.luminance() < 0.5f
     val navBottom = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
     val unselectedBg = if (isDark) Color.White.copy(alpha = 0.10f) else Color.Black.copy(alpha = 0.06f)
+    val permissionLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.RequestPermission(),
+    ) { granted ->
+        if (granted) {
+            onRescanLocal()
+        }
+    }
 
     if (showCreatePlaylist) {
         var titleDraft by remember { mutableStateOf("") }
         var descDraft by remember { mutableStateOf("") }
-        val cardBg = if (isDark) Color(0xFF1C1C1E) else Color(0xFFFFFFFF)
+        val cardBg = if (isDark) MaterialTheme.colorScheme.surfaceContainer else Color(0xFFFFFFFF)
         val ink = MaterialTheme.colorScheme.onBackground
         val muted = MaterialTheme.colorScheme.onSurfaceVariant
         AlertDialog(
@@ -154,7 +174,10 @@ fun LibraryScreen(
     LazyColumn(
         modifier = modifier
             .fillMaxSize()
-            .background(MaterialTheme.colorScheme.background)
+            .background(
+                if (com.music.saturn.ui.theme.LocalDynamicThemeActive.current) Color.Transparent
+                else MaterialTheme.colorScheme.background
+            )
             .statusBarsPadding(),
         contentPadding = PaddingValues(bottom = 164.dp + navBottom),
     ) {
@@ -355,6 +378,13 @@ fun LibraryScreen(
                         onClick = onOpenHistory,
                     )
                     LibDivider()
+                    AppleLibraryCategoryRow(
+                        icon = Icons.Rounded.FolderOpen,
+                        label = "Local Songs",
+                        count = state.localSongs.size,
+                        onClick = { onFilterChange(LibraryFilter.LOCAL) },
+                    )
+                    LibDivider()
                 }
             }
 
@@ -525,6 +555,206 @@ fun LibraryScreen(
                             thickness = 0.5.dp,
                             color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.65f),
                         )
+                    }
+                }
+            }
+        }
+
+        if (state.filter == LibraryFilter.LOCAL) {
+            when {
+                !state.hasLocalPermission -> {
+                    item(key = "lib-local-permission") {
+                        val cardBg = if (isDark) MaterialTheme.colorScheme.surfaceContainer else Color.White
+                        val cardBorder = if (isDark) Color.White.copy(alpha = 0.09f) else Color.Black.copy(alpha = 0.06f)
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 20.dp, vertical = 18.dp)
+                                .clip(RoundedCornerShape(20.dp))
+                                .background(cardBg)
+                                .border(0.6.dp, cardBorder, RoundedCornerShape(20.dp))
+                                .padding(horizontal = 22.dp, vertical = 26.dp),
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .size(56.dp)
+                                    .clip(RoundedCornerShape(16.dp))
+                                    .background(unselectedBg),
+                                contentAlignment = Alignment.Center,
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.LibraryMusic,
+                                    contentDescription = null,
+                                    tint = MaterialTheme.colorScheme.onBackground,
+                                    modifier = Modifier.size(28.dp),
+                                )
+                            }
+                            Spacer(Modifier.height(14.dp))
+                            Text(
+                                text = "Play Local Songs",
+                                fontSize = 19.sp,
+                                fontWeight = FontWeight.Bold,
+                                color = MaterialTheme.colorScheme.onBackground,
+                            )
+                            Spacer(Modifier.height(6.dp))
+                            Text(
+                                text = "Allow audio access so Saturn can automatically scan and play MP3, M4A, FLAC, and other songs stored on your phone.",
+                                fontSize = 13.5.sp,
+                                lineHeight = 19.sp,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                textAlign = androidx.compose.ui.text.style.TextAlign.Center,
+                            )
+                            Spacer(Modifier.height(18.dp))
+                            SaturnCapsule(
+                                text = "Allow Access",
+                                selected = true,
+                                onClick = {
+                                    permissionLauncher.launch(LocalMusicStore.requiredPermission())
+                                },
+                                height = 40.dp,
+                            )
+                        }
+                    }
+                }
+                state.isScanningLocal && state.localSongs.isEmpty() -> {
+                    item(key = "lib-local-scanning") {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(vertical = 48.dp),
+                            horizontalArrangement = Arrangement.Center,
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            CircularProgressIndicator(
+                                color = MaterialTheme.colorScheme.onBackground,
+                                strokeWidth = 2.2.dp,
+                                modifier = Modifier.size(20.dp),
+                            )
+                            Spacer(Modifier.width(12.dp))
+                            Text(
+                                text = "Scanning device audio…",
+                                fontSize = 14.sp,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
+                    }
+                }
+                state.localSongs.isEmpty() -> {
+                    item(key = "lib-local-empty") {
+                        Column(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                        ) {
+                            EmptyState(
+                                icon = Icons.Rounded.FolderOpen,
+                                title = "No Local Songs Found",
+                                message = "Audio files downloaded to your device will show up here automatically.",
+                            )
+                            SaturnCapsule(
+                                text = "Rescan",
+                                leadingIcon = Icons.Rounded.Refresh,
+                                onClick = onRescanLocal,
+                                height = 38.dp,
+                            )
+                        }
+                    }
+                }
+                else -> {
+                    item(key = "lib-local-actions") {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 20.dp, vertical = 10.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(10.dp),
+                        ) {
+                            SaturnCapsule(
+                                text = "Play",
+                                leadingIcon = Icons.Rounded.PlayArrow,
+                                selected = true,
+                                onClick = {
+                                    state.localSongs.firstOrNull()?.let { first ->
+                                        onSongClick(first, state.localSongs)
+                                    }
+                                },
+                                height = 38.dp,
+                                modifier = Modifier.weight(1f),
+                            )
+                            SaturnCapsule(
+                                text = "Shuffle",
+                                leadingIcon = Icons.Rounded.Shuffle,
+                                onClick = {
+                                    val shuffled = state.localSongs.shuffled()
+                                    shuffled.firstOrNull()?.let { first ->
+                                        onSongClick(first, shuffled)
+                                    }
+                                },
+                                height = 38.dp,
+                                modifier = Modifier.weight(1f),
+                            )
+                            val refreshInteraction = remember { MutableInteractionSource() }
+                            Box(
+                                modifier = Modifier
+                                    .size(38.dp)
+                                    .pressScale(refreshInteraction, 0.90f)
+                                    .clip(CircleShape)
+                                    .background(unselectedBg)
+                                    .clickable(
+                                        enabled = !state.isScanningLocal,
+                                        interactionSource = refreshInteraction,
+                                        indication = ripple(bounded = true),
+                                        role = Role.Button,
+                                        onClick = onRescanLocal,
+                                    ),
+                                contentAlignment = Alignment.Center,
+                            ) {
+                                if (state.isScanningLocal) {
+                                    CircularProgressIndicator(
+                                        color = MaterialTheme.colorScheme.onBackground,
+                                        strokeWidth = 2.dp,
+                                        modifier = Modifier.size(16.dp),
+                                    )
+                                } else {
+                                    Icon(
+                                        imageVector = Icons.Rounded.Refresh,
+                                        contentDescription = "Rescan local songs",
+                                        tint = MaterialTheme.colorScheme.onBackground,
+                                        modifier = Modifier.size(19.dp),
+                                    )
+                                }
+                            }
+                        }
+                        Text(
+                            text = "${state.localSongs.size} local ${if (state.localSongs.size == 1) "song" else "songs"} on this device",
+                            fontSize = 12.5.sp,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.padding(start = 22.dp, end = 22.dp, bottom = 6.dp),
+                        )
+                    }
+                    itemsIndexed(
+                        items = state.localSongs,
+                        key = { _, s -> "lib-local-${s.id}" },
+                    ) { idx, song ->
+                        SongRow(
+                            song = song,
+                            subtitle = listOfNotNull(
+                                song.artistName.takeIf { it.isNotBlank() },
+                                song.albumTitle.takeIf { it.isNotBlank() && it != "Local Audio" },
+                            ).joinToString(" · "),
+                            onClick = { onSongClick(song, state.localSongs) },
+                            modifier = Modifier.animateItem(
+                                fadeInSpec = tween(180),
+                                placementSpec = SaturnMotion.ExpressiveIntOffset,
+                            ),
+                        )
+                        if (idx < state.localSongs.lastIndex) {
+                            HorizontalDivider(
+                                modifier = Modifier.padding(start = 84.dp, end = 20.dp),
+                                thickness = 0.5.dp,
+                                color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.55f),
+                            )
+                        }
                     }
                 }
             }

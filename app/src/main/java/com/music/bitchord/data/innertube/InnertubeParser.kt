@@ -1295,6 +1295,44 @@ object InnertubeParser {
         )
     }
 
+    /** Extracts the real Google/Gmail address (never a @channelHandle) from switcher/menu responses. */
+    fun parseAccountEmail(root: JsonElement): String? {
+        fun looksLikeEmail(s: String?): Boolean {
+            val v = s?.trim() ?: return false
+            val at = v.indexOf('@')
+            return at > 0 && v.indexOf('.', at + 1) > at + 1 && !v.contains(' ')
+        }
+        // 1) googleAccountHeaderRenderer carries the owning Gmail right above its channels list.
+        collectRenderers(root, "googleAccountHeaderRenderer").forEach { header ->
+            val candidate = header.o("email").runs()
+                .ifBlank { header.o("email").s("simpleText").orEmpty() }
+            if (looksLikeEmail(candidate)) return candidate.trim()
+        }
+        // 2) activeAccountHeaderRenderer carries email on primary profile responses.
+        collectRenderers(root, "activeAccountHeaderRenderer").forEach { header ->
+            val candidate = header.o("email").runs()
+                .ifBlank { header.o("email").s("simpleText").orEmpty() }
+            if (looksLikeEmail(candidate)) return candidate.trim()
+        }
+        // 3) Fallback: inspect any field literally named "email" anywhere in the JSON tree.
+        fun scan(el: JsonElement): String? = when (el) {
+            is JsonObject -> {
+                el["email"]?.let { emailEl ->
+                    val text = when (emailEl) {
+                        is JsonPrimitive -> emailEl.content
+                        is JsonObject -> emailEl.runs().ifBlank { emailEl.s("simpleText").orEmpty() }
+                        else -> ""
+                    }
+                    if (looksLikeEmail(text)) return text.trim()
+                }
+                el.values.firstNotNullOfOrNull { scan(it) }
+            }
+            is JsonArray -> el.firstNotNullOfOrNull { scan(it) }
+            else -> null
+        }
+        return scan(root)
+    }
+
     /**
      * The channels a switcher response offers, in the order YouTube lists them.
      *

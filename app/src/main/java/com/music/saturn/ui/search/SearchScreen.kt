@@ -1,5 +1,6 @@
 package com.music.saturn.ui.search
 
+
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
@@ -198,7 +199,10 @@ fun SearchScreen(
     Column(
         modifier = modifier
             .fillMaxSize()
-            .background(MaterialTheme.colorScheme.background)
+            .background(
+                if (com.music.saturn.ui.theme.LocalDynamicThemeActive.current) Color.Transparent
+                else MaterialTheme.colorScheme.background
+            )
             .statusBarsPadding(),
     ) {
         if (!isSearchActive) {
@@ -213,7 +217,7 @@ fun SearchScreen(
             )
 
             // Tap-to-open search bar trigger (opens the dedicated Search screen with Recent Searches!)
-            val barBg = if (isDark) Color(0xFF1C1C1E) else Color(0xFFEEEEF3)
+            val barBg = if (isDark) MaterialTheme.colorScheme.surfaceContainer else Color(0xFFEEEEF3)
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -759,7 +763,7 @@ private fun AppleSearchBar(
     focusRequester: FocusRequester,
     modifier: Modifier = Modifier,
 ) {
-    val barBg = if (isDark) Color(0xFF1C1C1E) else Color(0xFFEEEEF3)
+    val barBg = if (isDark) MaterialTheme.colorScheme.surfaceContainer else Color(0xFFEEEEF3)
     Row(
         modifier = modifier
             .height(44.dp)

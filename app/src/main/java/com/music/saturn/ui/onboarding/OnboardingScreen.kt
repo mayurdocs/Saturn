@@ -1,5 +1,6 @@
 package com.music.saturn.ui.onboarding
 
+
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.Spring
@@ -150,9 +151,9 @@ fun OnboardingScreen(
     modifier: Modifier = Modifier,
 ) {
     val isDark = MaterialTheme.colorScheme.background.luminance() < 0.5f
-    val bg = if (isDark) Color(0xFF000000) else Color(0xFFFFFFFF)
-    val cardBg = if (isDark) Color(0xFF141417) else Color(0xFFF5F5F8)
-    val elevatedBg = if (isDark) Color(0xFF1C1C20) else Color(0xFFECECF1)
+    val bg = MaterialTheme.colorScheme.background
+    val cardBg = if (isDark) MaterialTheme.colorScheme.surfaceContainer else Color(0xFFF5F5F8)
+    val elevatedBg = if (isDark) MaterialTheme.colorScheme.surfaceContainerHigh else Color(0xFFECECF1)
     val ink = MaterialTheme.colorScheme.onBackground
     val muted = MaterialTheme.colorScheme.onSurfaceVariant
     val haptic = LocalHapticFeedback.current

@@ -1,5 +1,6 @@
 package com.music.saturn.components
 
+
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.animateFloatAsState
@@ -141,7 +142,8 @@ fun SaturnCapsule(
         border = BorderStroke(1.dp, borderColor),
     ) {
         Row(
-            modifier = Modifier.padding(horizontal = 15.dp),
+            modifier = Modifier
+                .padding(horizontal = 15.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.Center,
         ) {
@@ -366,6 +368,8 @@ fun <T> SaturnSegmentedRow(
                         fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Medium,
                         color = fg,
                         maxLines = 1,
+                        softWrap = false,
+                        overflow = TextOverflow.Ellipsis,
                     )
                 }
             }

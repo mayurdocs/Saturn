@@ -9,6 +9,7 @@ import com.music.saturn.backend.BitChordBridge
 import com.music.saturn.backend.BitChordDatabase
 import com.music.saturn.backend.BitChordMedia3Engine
 import com.music.saturn.backend.BitChordMusicRepository
+import com.music.saturn.backend.LocalMusicStore
 import com.music.saturn.backend.SaturnRecommendationBrain
 import com.music.saturn.backend.SubscribedArtistsStore
 import com.music.saturn.backend.UserPlaylistStore
@@ -58,6 +59,7 @@ class AppContainer(context: Context) {
 
     val audioCache = BitChordAudioCache(appContext)
     val updateManager = AppUpdateManager(appContext)
+    val localMusicStore = LocalMusicStore(appContext)
 
     val playbackEngine: PlaybackEngine = BitChordMedia3Engine(
         context = appContext,
@@ -78,11 +80,14 @@ class AppContainer(context: Context) {
         }
         // Pre-warm SimpleCache off the main thread so cold launch renders Frame 1 immediately.
         audioCache.warmCacheAsync()
+        // Auto-scan device-stored local songs off the main thread when permission is granted.
+        localMusicStore.scanIfPermitted(force = true)
         // Non-blocking, rate-limited background update check (once every 6 hours).
         updateManager.checkIfDue()
     }
 
     fun onAccountSessionChanged(isSignedIn: Boolean) {
+        (playbackEngine as? BitChordMedia3Engine)?.onAccountSessionChanged()
         repositoryImpl.onAccountSessionChanged()
         providerRegistry.onAccountChanged(isSignedIn)
     }

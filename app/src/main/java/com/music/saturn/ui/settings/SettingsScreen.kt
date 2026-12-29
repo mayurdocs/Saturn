@@ -1,5 +1,6 @@
 package com.music.saturn.ui.settings
 
+
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.animateContentSize
 import androidx.compose.animation.fadeIn
@@ -8,6 +9,7 @@ import androidx.compose.animation.scaleIn
 import androidx.compose.animation.scaleOut
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Box
@@ -42,6 +44,7 @@ import androidx.compose.material.icons.rounded.RestartAlt
 import androidx.compose.material.icons.rounded.Speed
 import androidx.compose.material.icons.rounded.Storage
 import androidx.compose.material.icons.rounded.SurroundSound
+import androidx.compose.material.icons.rounded.SystemUpdate
 import androidx.compose.material.icons.rounded.Tune
 import androidx.compose.material.icons.rounded.Wifi
 import androidx.compose.material3.AlertDialog
@@ -68,9 +71,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.music.saturn.BuildConfig
-import com.music.saturn.R
 import com.music.saturn.backend.ConnectedAccount
-import com.music.saturn.components.SaturnArtwork
 import com.music.saturn.components.SaturnBitChordIcons
 import com.music.saturn.components.SaturnCapsule
 import com.music.saturn.components.SaturnMotion
@@ -78,6 +79,7 @@ import com.music.saturn.components.SaturnSegmentedRow
 import com.music.saturn.components.SaturnSwitch
 import com.music.saturn.components.StaggeredEntrance
 import com.music.saturn.components.pressScale
+import com.music.saturn.settings.ArtworkLayout
 import com.music.saturn.settings.AudioQuality
 import com.music.saturn.settings.CacheLimitOption
 import com.music.saturn.settings.CrossfadeOption
@@ -99,9 +101,14 @@ fun SettingsScreen(
     syncStatusMessage: String? = null,
     onRetuneTaste: () -> Unit = {},
     onOpenReplay: () -> Unit = {},
+    onOpenUpdates: () -> Unit = {},
     onOpenAbout: () -> Unit = {},
-    onBack: () -> Unit,
+    onBack: () -> Unit = {},
+    showBackButton: Boolean = false,
+    updateAvailable: Boolean = false,
     onThemeChange: (ThemeMode) -> Unit,
+    onGlassModeChange: (Boolean) -> Unit = {},
+    onArtworkLayoutChange: (ArtworkLayout) -> Unit = {},
     onKeepScreenOnChange: (Boolean) -> Unit = {},
     onAudioQualityChange: (AudioQuality) -> Unit,
     onPreloadNextChange: (Boolean) -> Unit = {},
@@ -118,8 +125,13 @@ fun SettingsScreen(
     modifier: Modifier = Modifier,
 ) {
     val isDark = MaterialTheme.colorScheme.background.luminance() < 0.5f
-    val groupedBg = if (isDark) Color(0xFF000000) else Color(0xFFF2F2F7)
-    val cardBg = if (isDark) Color(0xFF1C1C1E) else Color(0xFFFFFFFF)
+    val isDynamic = com.music.saturn.ui.theme.LocalDynamicThemeActive.current
+    val groupedBg = when {
+        isDynamic -> Color.Transparent
+        isDark -> MaterialTheme.colorScheme.background
+        else -> Color(0xFFF2F2F7)
+    }
+    val cardBg = if (isDark) MaterialTheme.colorScheme.surfaceContainer else Color(0xFFFFFFFF)
     val dividerColor = if (isDark) Color.White.copy(alpha = 0.08f) else Color.Black.copy(alpha = 0.08f)
     var showResetConfirm by remember { mutableStateOf(false) }
 
@@ -155,101 +167,94 @@ fun SettingsScreen(
         modifier = modifier
             .fillMaxSize()
             .background(groupedBg)
-            .statusBarsPadding()
-            .navigationBarsPadding(),
+            .statusBarsPadding(),
     ) {
-        // Minimal top navigation bar matching iOS Settings.
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .height(52.dp)
-                .padding(horizontal = 12.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            val backInteraction = remember { MutableInteractionSource() }
-            Box(
+        if (showBackButton) {
+            Row(
                 modifier = Modifier
-                    .size(38.dp)
-                    .pressScale(backInteraction, 0.88f)
-                    .clip(CircleShape)
-                    .clickable(
-                        interactionSource = backInteraction,
-                        indication = ripple(bounded = true),
-                        role = Role.Button,
-                        onClick = onBack,
-                    ),
-                contentAlignment = Alignment.Center,
+                    .fillMaxWidth()
+                    .height(52.dp)
+                    .padding(horizontal = 12.dp),
+                verticalAlignment = Alignment.CenterVertically,
             ) {
-                Icon(
-                    imageVector = Icons.AutoMirrored.Rounded.ArrowBack,
-                    contentDescription = "Back",
-                    tint = MaterialTheme.colorScheme.onBackground,
-                    modifier = Modifier.size(22.dp),
-                )
+                val backInteraction = remember { MutableInteractionSource() }
+                Box(
+                    modifier = Modifier
+                        .size(38.dp)
+                        .pressScale(backInteraction, 0.88f)
+                        .clip(CircleShape)
+                        .clickable(
+                            interactionSource = backInteraction,
+                            indication = ripple(bounded = true),
+                            role = Role.Button,
+                            onClick = onBack,
+                        ),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Icon(
+                        imageVector = Icons.AutoMirrored.Rounded.ArrowBack,
+                        contentDescription = "Back",
+                        tint = MaterialTheme.colorScheme.onBackground,
+                        modifier = Modifier.size(22.dp),
+                    )
+                }
             }
+        } else {
+            Spacer(Modifier.height(14.dp))
         }
 
         LazyColumn(
             modifier = Modifier.fillMaxSize(),
-            contentPadding = PaddingValues(start = 16.dp, end = 16.dp, bottom = 40.dp),
+            contentPadding = PaddingValues(start = 16.dp, end = 16.dp, bottom = 164.dp),
         ) {
             item(key = "set-title") {
                 Text(
                     text = "Settings",
-                    fontSize = 32.sp,
+                    fontSize = 30.sp,
                     fontWeight = FontWeight.Bold,
-                    letterSpacing = (-0.8).sp,
+                    letterSpacing = (-0.7).sp,
                     color = MaterialTheme.colorScheme.onBackground,
-                    modifier = Modifier.padding(start = 4.dp, bottom = 20.dp),
+                    modifier = Modifier.padding(start = 4.dp, bottom = 18.dp),
                 )
             }
 
             item(key = "set-account") {
                 StaggeredEntrance(index = 0) {
-                    SettingsSectionHeader("ACCOUNT & TASTE")
-                    InsetCard(color = cardBg) {
+                    Column(modifier = Modifier.fillMaxWidth()) {
+                        SettingsSectionHeader("ACCOUNT")
+                        InsetCard(color = cardBg) {
                         val accountInteraction = remember { MutableInteractionSource() }
                         Row(
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .pressScale(accountInteraction, 0.985f)
                                 .clickable(
+                                    enabled = !connectedAccount.isSignedIn,
                                     interactionSource = accountInteraction,
                                     indication = ripple(),
                                     role = Role.Button,
-                                    onClick = { if (!connectedAccount.isSignedIn) onOpenSignIn() },
+                                    onClick = onOpenSignIn,
                                 )
                                 .padding(horizontal = 16.dp, vertical = 14.dp),
                             verticalAlignment = Alignment.CenterVertically,
                         ) {
-                            if (connectedAccount.isSignedIn && !connectedAccount.avatarUrl.isNullOrBlank()) {
-                                SaturnArtwork(
-                                    artworkRes = R.drawable.art_cosmos,
-                                    artworkUrl = connectedAccount.avatarUrl,
-                                    contentDescription = connectedAccount.displayName,
-                                    shape = CircleShape,
-                                    modifier = Modifier.size(34.dp),
-                                )
-                            } else {
-                                SettingsIconBadge(icon = Icons.Rounded.AccountCircle, isDark = isDark)
-                            }
+                            SettingsIconBadge(icon = Icons.Rounded.AccountCircle, isDark = isDark)
                             Spacer(Modifier.width(14.dp))
                             Column(modifier = Modifier.weight(1f)) {
                                 Text(
-                                    text = if (connectedAccount.isSignedIn) {
-                                        connectedAccount.displayName.ifBlank { "YouTube Music Account" }
-                                    } else {
-                                        "Sign in with YouTube Music"
-                                    },
+                                    text = if (connectedAccount.isSignedIn) "Account" else "Sign in with YouTube Music",
                                     fontSize = 15.5.sp,
                                     fontWeight = FontWeight.Medium,
                                     color = MaterialTheme.colorScheme.onBackground,
                                 )
                                 Text(
                                     text = if (connectedAccount.isSignedIn) {
-                                        syncStatusMessage ?: connectedAccount.handle.ifBlank { "Connected · YouTube Music" }
+                                        syncStatusMessage
+                                            ?: connectedAccount.handle.ifBlank {
+                                                connectedAccount.displayName.ifBlank { "Connected" }
+                                            }
                                     } else {
-                                        "Guest mode · Sign in to sync likes & playlists"
+                                        "Not signed in · Guest mode"
                                     },
                                     fontSize = 12.5.sp,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -308,11 +313,17 @@ fun SettingsScreen(
                                 }
                             }
                         }
-                        HorizontalDivider(
-                            modifier = Modifier.padding(start = 58.dp),
-                            thickness = 0.5.dp,
-                            color = dividerColor,
-                        )
+                        }
+                    }
+                }
+                Spacer(Modifier.height(24.dp))
+            }
+
+            item(key = "set-personalization") {
+                StaggeredEntrance(index = 1) {
+                    Column(modifier = Modifier.fillMaxWidth()) {
+                        SettingsSectionHeader("PERSONALIZATION")
+                        InsetCard(color = cardBg) {
                         val tuneInteraction = remember { MutableInteractionSource() }
                         Row(
                             modifier = Modifier
@@ -337,7 +348,7 @@ fun SettingsScreen(
                                     color = MaterialTheme.colorScheme.onBackground,
                                 )
                                 Text(
-                                    text = "Update your name, moods, genres & favorite artists",
+                                    text = "Update moods, genres & favorite artists",
                                     fontSize = 12.5.sp,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                                 )
@@ -390,6 +401,7 @@ fun SettingsScreen(
                                 modifier = Modifier.size(16.dp),
                             )
                         }
+                        }
                     }
                 }
                 Spacer(Modifier.height(24.dp))
@@ -397,8 +409,9 @@ fun SettingsScreen(
 
             item(key = "set-appearance") {
                 StaggeredEntrance(index = 0) {
-                    SettingsSectionHeader("APPEARANCE")
-                    InsetCard(color = cardBg) {
+                    Column(modifier = Modifier.fillMaxWidth()) {
+                        SettingsSectionHeader("APPEARANCE")
+                        InsetCard(color = cardBg) {
                         Box(modifier = Modifier.padding(12.dp)) {
                             SaturnSegmentedRow(
                                 options = ThemeMode.entries,
@@ -413,6 +426,19 @@ fun SettingsScreen(
                             color = dividerColor,
                         )
                         AppleSwitchRow(
+                            icon = Icons.Rounded.AutoAwesome,
+                            title = "Liquid Glass",
+                            subtitle = "Real GPU blur & glass refraction on floating controls",
+                            checked = settings.glassMode,
+                            isDark = isDark,
+                            onCheckedChange = onGlassModeChange,
+                        )
+                        HorizontalDivider(
+                            modifier = Modifier.padding(start = 58.dp),
+                            thickness = 0.5.dp,
+                            color = dividerColor,
+                        )
+                        AppleSwitchRow(
                             icon = Icons.Rounded.LightMode,
                             title = "Keep Screen On",
                             subtitle = "Prevent sleep while Full Player or Lyrics is open",
@@ -420,6 +446,33 @@ fun SettingsScreen(
                             isDark = isDark,
                             onCheckedChange = onKeepScreenOnChange,
                         )
+                        HorizontalDivider(
+                            modifier = Modifier.padding(start = 16.dp),
+                            thickness = 0.5.dp,
+                            color = dividerColor,
+                        )
+                        Column(modifier = Modifier.padding(horizontal = 16.dp, vertical = 14.dp)) {
+                            Text(
+                                text = "Player Artwork",
+                                fontSize = 15.5.sp,
+                                fontWeight = FontWeight.Medium,
+                                color = MaterialTheme.colorScheme.onBackground,
+                            )
+                            Spacer(Modifier.height(2.dp))
+                            Text(
+                                text = settings.artworkLayout.summary,
+                                fontSize = 12.5.sp,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                            Spacer(Modifier.height(12.dp))
+                            SaturnSegmentedRow(
+                                options = ArtworkLayout.entries,
+                                selected = settings.artworkLayout,
+                                onSelect = onArtworkLayoutChange,
+                                label = { it.label },
+                            )
+                        }
+                        }
                     }
                 }
                 Spacer(Modifier.height(24.dp))
@@ -427,8 +480,9 @@ fun SettingsScreen(
 
             item(key = "set-quality") {
                 StaggeredEntrance(index = 1) {
-                    SettingsSectionHeader("AUDIO QUALITY")
-                    InsetCard(color = cardBg) {
+                    Column(modifier = Modifier.fillMaxWidth()) {
+                        SettingsSectionHeader("AUDIO QUALITY")
+                        InsetCard(color = cardBg) {
                         AudioQuality.entries.forEachIndexed { idx, quality ->
                             AppleCheckRow(
                                 title = quality.label,
@@ -450,6 +504,7 @@ fun SettingsScreen(
                             isDark = isDark,
                             onCheckedChange = onPreloadNextChange,
                         )
+                        }
                     }
                 }
                 Spacer(Modifier.height(24.dp))
@@ -457,8 +512,9 @@ fun SettingsScreen(
 
             item(key = "set-playback") {
                 StaggeredEntrance(index = 2) {
-                    SettingsSectionHeader("PLAYBACK")
-                    InsetCard(color = cardBg) {
+                    Column(modifier = Modifier.fillMaxWidth()) {
+                        SettingsSectionHeader("PLAYBACK")
+                        InsetCard(color = cardBg) {
                         AppleSwitchRow(
                             icon = Icons.Rounded.SurroundSound,
                             title = "Spatial Audio",
@@ -556,6 +612,7 @@ fun SettingsScreen(
                                 label = { it.label },
                             )
                         }
+                        }
                     }
                 }
                 Spacer(Modifier.height(24.dp))
@@ -563,8 +620,9 @@ fun SettingsScreen(
 
             item(key = "set-storage") {
                 StaggeredEntrance(index = 3) {
-                    SettingsSectionHeader("STORAGE")
-                    InsetCard(color = cardBg) {
+                    Column(modifier = Modifier.fillMaxWidth()) {
+                        SettingsSectionHeader("STORAGE")
+                        InsetCard(color = cardBg) {
                         Row(
                             modifier = Modifier
                                 .fillMaxWidth()
@@ -665,6 +723,7 @@ fun SettingsScreen(
                                 )
                             }
                         }
+                        }
                     }
                 }
                 Spacer(Modifier.height(24.dp))
@@ -672,8 +731,59 @@ fun SettingsScreen(
 
             item(key = "set-about") {
                 StaggeredEntrance(index = 4) {
-                    SettingsSectionHeader("ABOUT")
-                    InsetCard(color = cardBg) {
+                    Column(modifier = Modifier.fillMaxWidth()) {
+                        SettingsSectionHeader("ABOUT")
+                        InsetCard(color = cardBg) {
+                        val updatesInteraction = remember { MutableInteractionSource() }
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .pressScale(updatesInteraction, 0.985f)
+                                .clickable(
+                                    interactionSource = updatesInteraction,
+                                    indication = ripple(),
+                                    role = Role.Button,
+                                    onClick = onOpenUpdates,
+                                )
+                                .padding(horizontal = 16.dp, vertical = 14.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            SettingsIconBadge(icon = Icons.Rounded.SystemUpdate, isDark = isDark)
+                            Spacer(Modifier.width(14.dp))
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = "Software Update",
+                                    fontSize = 15.5.sp,
+                                    fontWeight = FontWeight.Medium,
+                                    color = MaterialTheme.colorScheme.onBackground,
+                                )
+                                Text(
+                                    text = if (updateAvailable) "Update available" else "Version ${BuildConfig.VERSION_NAME}",
+                                    fontSize = 12.5.sp,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
+                            }
+                            if (updateAvailable) {
+                                Box(
+                                    modifier = Modifier
+                                        .size(8.dp)
+                                        .clip(CircleShape)
+                                        .background(Color(0xFFFF453A)),
+                                )
+                                Spacer(Modifier.width(8.dp))
+                            }
+                            Icon(
+                                imageVector = SaturnBitChordIcons.ChevronRight,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.6f),
+                                modifier = Modifier.size(16.dp),
+                            )
+                        }
+                        HorizontalDivider(
+                            modifier = Modifier.padding(start = 58.dp),
+                            thickness = 0.5.dp,
+                            color = dividerColor,
+                        )
                         val aboutInteraction = remember { MutableInteractionSource() }
                         Row(
                             modifier = Modifier
@@ -710,6 +820,7 @@ fun SettingsScreen(
                                 modifier = Modifier.size(16.dp),
                             )
                         }
+                        }
                     }
                 }
             }
@@ -734,11 +845,14 @@ private fun InsetCard(
     color: Color,
     content: @Composable ColumnScope.() -> Unit,
 ) {
+    val isDark = MaterialTheme.colorScheme.background.luminance() < 0.5f
+    val borderColor = if (isDark) Color.White.copy(alpha = 0.09f) else Color.Black.copy(alpha = 0.05f)
     Column(
         modifier = Modifier
             .fillMaxWidth()
             .clip(RoundedCornerShape(16.dp))
-            .background(color),
+            .background(color)
+            .border(0.6.dp, borderColor, RoundedCornerShape(16.dp)),
         content = content,
     )
 }
