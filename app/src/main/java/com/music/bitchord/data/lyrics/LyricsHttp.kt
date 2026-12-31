@@ -14,18 +14,19 @@ import java.util.concurrent.TimeUnit
  * after the second chorus is of no use to anyone, and the fallbacks behind it
  * are the better answer.
  */
-private const val LYRICS_TIMEOUT_SECONDS = 6L
+private const val LYRICS_TIMEOUT_MS = 4_500L
 
-internal const val LYRICS_AGENT = "BitChord (https://github.com/bitchord)"
+internal const val LYRICS_AGENT = "Saturn/1.0.4 (https://github.com/mayurdocs/Saturn)"
 
 val lyricsJson = Json { ignoreUnknownKeys = true; isLenient = true }
 
 private val client by lazy {
     // Derived from the shared transport client (no ambient WebDAV auth headers),
-    // keeping connection pool and DNS common while tightening the deadline.
+    // keeping connection pool and DNS common while tightening deadlines so dead hosts fail fast.
     Http.transportClient.newBuilder()
-        .callTimeout(LYRICS_TIMEOUT_SECONDS, TimeUnit.SECONDS)
-        .connectTimeout(3, TimeUnit.SECONDS)
+        .callTimeout(LYRICS_TIMEOUT_MS, TimeUnit.MILLISECONDS)
+        .connectTimeout(2_500L, TimeUnit.MILLISECONDS)
+        .readTimeout(3_500L, TimeUnit.MILLISECONDS)
         .build()
 }
 
@@ -33,7 +34,7 @@ private val client by lazy {
 internal fun lyricsGet(url: String): String? = runCatching {
     val request = Request.Builder().url(url)
         .header("User-Agent", LYRICS_AGENT)
-        .header("Accept", "application/json")
+        .header("Accept", "application/json, text/plain, */*")
         .build()
     client.newCall(request).execute().use { response ->
         if (response.isSuccessful) response.body.string() else null

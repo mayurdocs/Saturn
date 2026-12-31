@@ -67,6 +67,9 @@ class ChunkedDataSource(
      * `clen`, which costs nothing to read; anything else is forwarded as-is.
      */
     override fun open(dataSpec: DataSpec): Long {
+        closed = false
+        chunkOpen = false
+        chunkRemaining = 0L
         baseSpec = dataSpec
         position = dataSpec.position
 
@@ -107,6 +110,7 @@ class ChunkedDataSource(
         return bytesRemaining
     }
 
+    @Volatile
     private var closed = false
 
     private fun openChunk() {

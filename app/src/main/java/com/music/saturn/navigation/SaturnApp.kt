@@ -16,12 +16,14 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -35,6 +37,9 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.navigation.compose.currentBackStackEntryAsState
@@ -87,6 +92,18 @@ fun SaturnApp(
     val userProfile by container.accountStore.profile.collectAsStateWithLifecycle()
     val connectedAccount by container.accountStore.account.collectAsStateWithLifecycle()
     val updateState by container.updateManager.state.collectAsStateWithLifecycle()
+    val lifecycleOwner = LocalLifecycleOwner.current
+    DisposableEffect(lifecycleOwner) {
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_START) {
+                container.updateManager.checkIfDue()
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose {
+            lifecycleOwner.lifecycle.removeObserver(observer)
+        }
+    }
     val appScope = rememberCoroutineScope()
     var showSignInWebView by remember { mutableStateOf(false) }
     var contextMenuSong by remember { mutableStateOf<Song?>(null) }
@@ -221,12 +238,15 @@ fun SaturnApp(
                 )
 
                 // Clean flush Apple Music-style MiniPlayer + Bottom Tab Bar over full-bleed content.
+                // Capped to 560dp on wide/landscape displays so capsules stay sleek like iPadOS.
                 if (showBottomBars) {
                     Column(
                         modifier = Modifier
                             .align(Alignment.BottomCenter)
+                            .widthIn(max = 560.dp)
                             .fillMaxWidth()
                             .background(Color.Transparent),
+                        horizontalAlignment = Alignment.CenterHorizontally,
                     ) {
                         playerState.currentSong?.let { song ->
                             val durationMs = playerState.durationMs.takeIf { it > 0L }
@@ -280,6 +300,8 @@ fun SaturnApp(
                 )
             }
 
+            val downloadedIds by container.offlineDownloadStore.downloadedIds.collectAsStateWithLifecycle()
+            val downloadProgressMap by container.offlineDownloadStore.progressById.collectAsStateWithLifecycle()
             AnimatedVisibility(
                 visible = isExpanded && playerState.currentSong != null,
                 enter = slideInVertically(
@@ -303,6 +325,25 @@ fun SaturnApp(
                     userPlaylists = userPlaylists,
                     quality = settings.audioQuality,
                     artworkLayout = settings.artworkLayout,
+                    downloadedIds = downloadedIds,
+                    downloadProgressMap = downloadProgressMap,
+                    onToggleDownloadSong = { target ->
+                        val activeProgress = downloadProgressMap[target.id]
+                        val alreadyDownloaded = target.id in downloadedIds
+                        when {
+                            activeProgress != null -> container.offlineDownloadStore.cancel(target.id)
+                            alreadyDownloaded -> container.offlineDownloadStore.remove(target.id)
+                            else -> container.offlineDownloadStore.download(target) { res ->
+                                val msg = res.fold(
+                                    onSuccess = { "Downloaded for offline listening" },
+                                    onFailure = { it.message ?: "Download failed" },
+                                )
+                                android.os.Handler(android.os.Looper.getMainLooper()).post {
+                                    android.widget.Toast.makeText(context, msg, android.widget.Toast.LENGTH_SHORT).show()
+                                }
+                            }
+                        }
+                    },
                     sleepTimerMinutes = sleepTimerMinutes,
                     sleepTimerMillisLeft = sleepTimerMillisLeft,
                     playbackSpeed = settings.playbackSpeed,
@@ -434,10 +475,10 @@ fun SaturnApp(
                 }
             }
 
-            // Automatic non-intrusive startup update dialog (Home only, never over Full Player or onboarding!).
+            // Automatic update popup whenever a newer GitHub release is published — appears right on app open
+            // (skips onboarding, Sign-in WebView, and the dedicated Updates screen itself).
             val showUpdateModal = userProfile.hasCompletedOnboarding &&
-                currentRoute == Routes.HOME &&
-                !isExpanded &&
+                currentRoute != Routes.UPDATES &&
                 !showSignInWebView &&
                 updateState.showStartupPrompt &&
                 updateState.release != null

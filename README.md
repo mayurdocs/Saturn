@@ -6,7 +6,7 @@
     <img src="https://img.shields.io/badge/Platform-Android%208.0%2B-black?style=flat-square&logo=android" alt="Platform" />
     <img src="https://img.shields.io/badge/UI-Jetpack%20Compose-1c1c1e?style=flat-square&logo=jetpackcompose" alt="Jetpack Compose" />
     <img src="https://img.shields.io/badge/Audio-Media3%20%2F%20ExoPlayer-1c1c1e?style=flat-square" alt="Media3" />
-    <img src="https://img.shields.io/badge/Version-v1.0.3-007aff?style=flat-square" alt="Version 1.0.3" />
+    <img src="https://img.shields.io/badge/Version-v1.0.4-007aff?style=flat-square" alt="Version 1.0.4" />
     <a href="https://saturn-website.saturn-music.workers.dev/#stats"><img src="https://img.shields.io/github/downloads/mayurdocs/Saturn/total?style=flat-square&label=Downloads&color=1c1c1e" alt="Total GitHub Release Downloads" /></a>
     <img src="https://img.shields.io/badge/License-GPL--3.0--only-1c1c1e?style=flat-square" alt="License: GPL-3.0-only" />
   </p>
@@ -18,7 +18,7 @@
 
 Saturn is an Android music streaming app built with Kotlin, Jetpack Compose, and Media3/ExoPlayer. It pairs a minimal, Apple Music–inspired dark/light interface with fast adaptive streaming, ranged disk caching, zero-restart crossfade, headphone-focused spatial audio processing, synced lyrics, playlists, listening analytics, and optional YouTube Music sign-in.
 
-> **Current Release:** **v1.0.3** (`versionCode 4`) · **Application ID:** `com.music.saturn`  
+> **Current Release:** **v1.0.4** (`versionCode 5`) · **Application ID:** `com.music.saturn`  
 > Official stable Android release with built-in GitHub Releases update checking and SHA-256 verification.
 
 ---
@@ -29,6 +29,7 @@ Saturn is an Android music streaming app built with Kotlin, Jetpack Compose, and
 | :--- | :---: | :--- |
 | **All Releases** | <img src="https://img.shields.io/github/downloads/mayurdocs/Saturn/total?style=flat-square&label=Total&color=1c1c1e" alt="Total Downloads" /> | [Live APK Stats](https://saturn-website.saturn-music.workers.dev/#stats) |
 | **Latest Stable** | <img src="https://img.shields.io/github/downloads/mayurdocs/Saturn/latest/total?style=flat-square&label=Latest&color=1c1c1e" alt="Latest Release Downloads" /> | [Download Latest](https://github.com/mayurdocs/Saturn/releases/latest) |
+| `v1.0.4` | <img src="https://img.shields.io/github/downloads/mayurdocs/Saturn/v1.0.4/total?style=flat-square&label=v1.0.4&color=1c1c1e" alt="v1.0.4 Downloads" /> | [Release Notes](https://github.com/mayurdocs/Saturn/releases/tag/v1.0.4) |
 | `v1.0.3` | <img src="https://img.shields.io/github/downloads/mayurdocs/Saturn/v1.0.3/total?style=flat-square&label=v1.0.3&color=1c1c1e" alt="v1.0.3 Downloads" /> | [Release Notes](https://github.com/mayurdocs/Saturn/releases/tag/v1.0.3) |
 | `v1.0.2` | <img src="https://img.shields.io/github/downloads/mayurdocs/Saturn/v1.0.2/total?style=flat-square&label=v1.0.2&color=1c1c1e" alt="v1.0.2 Downloads" /> | [Release Notes](https://github.com/mayurdocs/Saturn/releases/tag/v1.0.2) |
 | `v1.0.1` | <img src="https://img.shields.io/github/downloads/mayurdocs/Saturn/v1.0.1/total?style=flat-square&label=v1.0.1&color=1c1c1e" alt="v1.0.1 Downloads" /> | [Release Notes](https://github.com/mayurdocs/Saturn/releases/tag/v1.0.1) |

@@ -59,6 +59,7 @@ data class UserSettings(
     val normalizeVolume: Boolean = false,
     val autoplaySimilar: Boolean = true,
     val streamOnWifiOnly: Boolean = false,
+    val preferVideoMode: Boolean = true,
     val playbackSpeed: PlaybackSpeedOption = PlaybackSpeedOption.NORMAL,
     val cacheLimit: CacheLimitOption = CacheLimitOption.GB_1,
 )
@@ -77,6 +78,7 @@ interface SettingsRepository {
     suspend fun setNormalizeVolume(enabled: Boolean)
     suspend fun setAutoplaySimilar(enabled: Boolean)
     suspend fun setStreamOnWifiOnly(enabled: Boolean)
+    suspend fun setPreferVideoMode(enabled: Boolean)
     suspend fun setPlaybackSpeed(speed: PlaybackSpeedOption)
     suspend fun setCacheLimit(limit: CacheLimitOption)
     suspend fun resetToDefaults()

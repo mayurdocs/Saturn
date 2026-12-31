@@ -10,9 +10,13 @@ import android.graphics.Color as AColor
 import android.graphics.LinearGradient
 import android.graphics.Matrix
 import android.graphics.Paint
+import android.graphics.RadialGradient
 import android.graphics.RectF
 import android.graphics.Shader
 import android.graphics.Typeface
+import kotlin.math.PI
+import kotlin.math.cos
+import kotlin.math.sin
 import android.media.MediaCodec
 import android.media.MediaCodecInfo
 import android.media.MediaExtractor
@@ -104,23 +108,42 @@ fun computeLyricClipWindow(
         estimateLineEndMs(line, nextAnyMs)
     }
 
-    val startMs = (lines.first().timeMs - 320L).coerceAtLeast(0L)
-    val rawEnd = (ends.last() + 580L).coerceAtLeast(startMs + MIN_CLIP_MS)
+    val startMs = (lines.first().timeMs - 180L).coerceAtLeast(0L)
+    val rawEnd = (ends.last() + 380L).coerceAtLeast(startMs + MIN_CLIP_MS)
     val maxCap = if (songDurationMs > 0L) minOf(startMs + MAX_CLIP_MS, songDurationMs) else startMs + MAX_CLIP_MS
     val endMs = rawEnd.coerceAtMost(maxCap.coerceAtLeast(startMs + MIN_CLIP_MS))
     return LyricClipWindow(startMs = startMs, endMs = endMs, lines = lines, lineEndMs = ends)
 }
+
+enum class LyricVideoLayout(val label: String) {
+    SINGLE("Single"),
+    STACK("All Lines"),
+}
+
+enum class LyricTextAlign(val label: String) {
+    CENTER("Center"),
+    LEFT("Left"),
+}
+
+data class LyricStudioStyle(
+    val layout: LyricVideoLayout = LyricVideoLayout.SINGLE,
+    val align: LyricTextAlign = LyricTextAlign.CENTER,
+    val textScale: Float = 1.0f,
+    val showHeader: Boolean = true,
+    val showBrand: Boolean = true,
+    val showProgressBar: Boolean = true,
+)
 
 /**
  * Zero-allocation-per-frame floating-card frame renderer shared by BOTH the live preview
  * and the hardware 60fps H.264 MP4 exporter!
  *
  * Features:
- * - Solid 9:16 artwork-colored Story backdrop + centered rounded floating card
- * - Center-cropped 1:1 artwork + vertically centered Title & Artist
- * - Smooth line-by-line + letter-by-letter feathered sweep (real glyph X position!)
- * - Supports UNLIMITED lines (smooth internal auto-scroll when taller than the card!)
- * - Real Saturn app logo + "Saturn" wordmark at bottom-left
+ * - Animated 3-orb drifting gradient Story backdrop + frosted Glassmorphism option
+ * - Single-line cinematic center spotlight (ONLY active line visible; slides UP & fades out on end, next slides UP from below!)
+ * - Optional Stack mode (all lines with smooth internal auto-scroll)
+ * - Ultra-silky 5-stop cubic smoothstep letter-by-letter sweep
+ * - Full WYSIWYG customization via [LyricStudioStyle]
  */
 internal class LyricCardFrameRenderer(
     context: Context,
@@ -129,6 +152,7 @@ internal class LyricCardFrameRenderer(
     private val theme: LyricCardTheme,
     private val artwork: Bitmap?,
     private val appLogo: Bitmap?,
+    private val style: LyricStudioStyle = LyricStudioStyle(),
 ) {
     private val poppinsBold: Typeface =
         runCatching { ResourcesCompat.getFont(context, R.font.poppins_bold) }.getOrNull()
@@ -141,12 +165,30 @@ internal class LyricCardFrameRenderer(
             ?: Typeface.create(Typeface.SANS_SERIF, Typeface.NORMAL)
 
     private val colors = cardThemeColors(theme, artwork)
-    private val dimAlpha = if (theme == LyricCardTheme.LIGHT) 0.34f else 0.40f
-    private val sungAlpha = if (theme == LyricCardTheme.LIGHT) 0.78f else 0.86f
+    private val isGlass = theme == LyricCardTheme.GLASS
+    private val dimAlpha = if (theme == LyricCardTheme.LIGHT) 0.34f else 0.42f
+    private val sungAlpha = if (theme == LyricCardTheme.LIGHT) 0.80f else 0.90f
+    private val orbPalette = buildCardOrbPalette(artwork, theme)
 
     private val cardPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = colors.cardBg }
+    private val glassBorderPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE }
+    private val glassSheenPaint = Paint(Paint.ANTI_ALIAS_FLAG)
+    private val orbPaint = Paint(Paint.ANTI_ALIAS_FLAG)
     private val shadowPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        color = ColorUtils.setAlphaComponent(AColor.BLACK, if (theme == LyricCardTheme.LIGHT) 26 else 70)
+        color = ColorUtils.setAlphaComponent(
+            AColor.BLACK,
+            when (theme) {
+                LyricCardTheme.LIGHT -> 26
+                LyricCardTheme.GLASS -> 92
+                else -> 72
+            },
+        )
+    }
+    private val progressTrackPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        color = ColorUtils.setAlphaComponent(colors.primaryText, 48)
+    }
+    private val progressFillPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        color = ColorUtils.setAlphaComponent(colors.primaryText, 215)
     }
     private val artPaint = Paint(Paint.ANTI_ALIAS_FLAG)
     private val placeholderArtPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
@@ -159,7 +201,15 @@ internal class LyricCardFrameRenderer(
 
     private var sweepShader: LinearGradient? = null
     private val sweepMatrix = Matrix()
-    private var featherPx = 42f
+    private val orbMatrix = Matrix()
+    private var orbShaders: List<RadialGradient> = emptyList()
+    private var featherPx = 66f
+    private var sxScale = 1f
+    private var progressRect = RectF()
+    private var progressFillRect = RectF()
+    private var lyricsAreaTop = 0f
+    private var lyricsAreaBottom = 0f
+    private var slidePx = 56f
 
     private var cachedSize = 0 to 0
     private var scaledArt: Bitmap? = null
@@ -189,52 +239,97 @@ internal class LyricCardFrameRenderer(
         cachedSize = w to h
 
         val sx = w / 1080f
+        sxScale = sx
+        slidePx = 58f * sx
         val cardMarginX = 90f * sx
         val cardW = w - cardMarginX * 2f
         val padX = 76f * sx
-        val artSize = 148f * sx
-        val topPad = 76f * sx
-        val headerToLyrics = 68f * sx
-        val lyricsToLogo = 72f * sx
-        val logoSize = 54f * sx
-        val bottomPad = 68f * sx
+        val artSize = if (style.showHeader) 140f * sx else 0f
+        val topPad = 72f * sx
+        val headerToLyrics = if (style.showHeader) 58f * sx else 18f
+        val showFooter = style.showBrand || style.showProgressBar
+        val lyricsToLogo = if (showFooter) 58f * sx else 18f
+        val logoSize = if (showFooter) 52f * sx else 0f
+        val bottomPad = 64f * sx
         val maxCardH = h * 0.72f
         val fixedVertical = topPad + artSize + headerToLyrics + lyricsToLogo + logoSize + bottomPad
-        val maxLyricsH = (maxCardH - fixedVertical).coerceAtLeast(160f * sx)
+        val maxLyricsH = (maxCardH - fixedVertical).coerceAtLeast(180f * sx)
         val contentW = (cardW - padX * 2f).toInt().coerceAtLeast(100)
+        val layoutAlign = if (style.align == LyricTextAlign.CENTER) Layout.Alignment.ALIGN_CENTER else Layout.Alignment.ALIGN_NORMAL
 
-        cardRadius = 32f * sx
-        artRadius = 14f * sx
+        cardRadius = 36f * sx
+        artRadius = 16f * sx
 
-        // Auto-size cleanly for 1..N lines; if > maxLyricsH even at 32px scaled,
-        // keep readable size and enable smooth internal scrolling inside the card!
-        var chosenSize = 54f * sx
-        val minReadable = 32f * sx
-        var gapPx = chosenSize * 0.28f
-        while (chosenSize >= minReadable) {
-            val tp = TextPaint(Paint.ANTI_ALIAS_FLAG).apply {
-                color = colors.primaryText
-                textSize = chosenSize
-                typeface = poppinsBold
-                letterSpacing = -0.02f
-            }
-            gapPx = chosenSize * 0.28f
+        var gapPx = 16f * sx
+        if (style.layout == LyricVideoLayout.SINGLE) {
+            // Single-line spotlight mode: bold cinematic typography centered in the card!
+            val targetMaxSingleH = (h * 0.30f).coerceAtMost(maxLyricsH)
+            val baseSingleSize = (68f * sx * style.textScale.coerceIn(0.75f, 1.35f)).coerceAtLeast(38f * sx)
+            val minSingleSize = 36f * sx
             val layouts = window.lines.map { line ->
                 val isJoining = line.text.any { ch ->
                     val code = ch.code
                     code in 0x0600..0x06FF || code in 0x0750..0x077F || code in 0x0900..0x0D7F
                 }
-                StaticLayout.Builder.obtain(line.text, 0, line.text.length, tp, contentW)
-                    .setAlignment(Layout.Alignment.ALIGN_NORMAL)
-                    .setLineSpacing(0f, if (isJoining) 1.20f else 1.08f)
-                    .setIncludePad(false)
-                    .build()
+                var sz = baseSingleSize
+                var built: StaticLayout? = null
+                while (sz >= minSingleSize) {
+                    val tp = TextPaint(Paint.ANTI_ALIAS_FLAG).apply {
+                        color = colors.primaryText
+                        textSize = sz
+                        typeface = if (isJoining) Typeface.create(Typeface.SANS_SERIF, Typeface.BOLD) else poppinsBold
+                        letterSpacing = if (isJoining) 0f else -0.025f
+                    }
+                    built = StaticLayout.Builder.obtain(line.text, 0, line.text.length, tp, contentW)
+                        .setAlignment(layoutAlign)
+                        .setLineSpacing(0f, if (isJoining) 1.28f else 1.12f)
+                        .setIncludePad(isJoining)
+                        .build()
+                    if (built.height <= targetMaxSingleH) break
+                    sz -= 3f * sx
+                }
+                built!!
             }
-            val sumH = layouts.sumOf { it.height } + (layouts.size - 1).coerceAtLeast(0) * gapPx
             lineLayouts = layouts
-            totalLyricsH = sumH
-            if (sumH <= maxLyricsH) break
-            chosenSize -= 2f * sx
+            val tallest = layouts.maxOfOrNull { it.height.toFloat() } ?: (120f * sx)
+            totalLyricsH = tallest
+            lyricsClipH = tallest.coerceIn(200f * sx, maxLyricsH)
+        } else {
+            // Stack mode: auto-size cleanly for 1..N lines with smooth internal auto-scroll!
+            var chosenSize = (54f * sx * style.textScale.coerceIn(0.75f, 1.30f)).coerceAtLeast(30f * sx)
+            val minReadable = 30f * sx
+            while (chosenSize >= minReadable) {
+                val tpLatin = TextPaint(Paint.ANTI_ALIAS_FLAG).apply {
+                    color = colors.primaryText
+                    textSize = chosenSize
+                    typeface = poppinsBold
+                    letterSpacing = -0.02f
+                }
+                val tpJoining = TextPaint(Paint.ANTI_ALIAS_FLAG).apply {
+                    color = colors.primaryText
+                    textSize = chosenSize
+                    typeface = poppinsBold
+                    letterSpacing = 0f
+                }
+                gapPx = chosenSize * 0.28f
+                val layouts = window.lines.map { line ->
+                    val isJoining = line.text.any { ch ->
+                        val code = ch.code
+                        code in 0x0600..0x06FF || code in 0x0750..0x077F || code in 0x0900..0x0D7F
+                    }
+                    StaticLayout.Builder.obtain(line.text, 0, line.text.length, if (isJoining) tpJoining else tpLatin, contentW)
+                        .setAlignment(layoutAlign)
+                        .setLineSpacing(0f, if (isJoining) 1.24f else 1.10f)
+                        .setIncludePad(false)
+                        .build()
+                }
+                val sumH = layouts.sumOf { it.height } + (layouts.size - 1).coerceAtLeast(0) * gapPx
+                lineLayouts = layouts
+                totalLyricsH = sumH
+                if (sumH <= maxLyricsH) break
+                chosenSize -= 2f * sx
+            }
+            lyricsClipH = totalLyricsH.coerceAtMost(maxLyricsH)
         }
 
         val tops = FloatArray(lineLayouts.size)
@@ -245,21 +340,81 @@ internal class LyricCardFrameRenderer(
         }
         lineTops = tops
 
-        lyricsClipH = totalLyricsH.coerceAtMost(maxLyricsH)
-        val cardH = (fixedVertical + lyricsClipH).coerceIn(580f * sx, maxCardH)
+        val minCardH = if (style.layout == LyricVideoLayout.SINGLE) 760f * sx else 580f * sx
+        val cardH = (fixedVertical + lyricsClipH).coerceIn(minCardH, maxCardH)
         val cardTop = (h - cardH) / 2f
         cardRect.set(cardMarginX, cardTop, cardMarginX + cardW, cardTop + cardH)
-        shadowRect.set(cardRect.left + 2f * sx, cardRect.top + 12f * sx, cardRect.right - 2f * sx, cardRect.bottom + 18f * sx)
+        shadowRect.set(cardRect.left + 2f * sx, cardRect.top + 12f * sx, cardRect.right - 2f * sx, cardRect.bottom + 20f * sx)
 
         val artLeft = cardRect.left + padX
         val artTop = cardRect.top + topPad
         artRect.set(artLeft, artTop, artLeft + artSize, artTop + artSize)
         lyricsLeft = cardRect.left + padX
-        lyricsTop = artRect.bottom + headerToLyrics
-
+        lyricsAreaTop = if (style.showHeader) artRect.bottom + 24f * sx else cardRect.top + 48f * sx
         val logoLeft = cardRect.left + padX
         val logoTop = cardRect.bottom - bottomPad - logoSize
         logoRect.set(logoLeft, logoTop, logoLeft + logoSize, logoTop + logoSize)
+        lyricsAreaBottom = if (showFooter) logoRect.top - 24f * sx else cardRect.bottom - 48f * sx
+        lyricsTop = if (style.layout == LyricVideoLayout.SINGLE) lyricsAreaTop else artRect.bottom + headerToLyrics
+
+        // Sleek clip progress pill opposite the Saturn brand mark (or centered if brand is hidden)
+        val progW = if (style.showBrand) 196f * sx else cardW - padX * 2f
+        val progH = 6f * sx
+        val progRight = cardRect.right - padX
+        val progY = if (showFooter) logoRect.centerY() else cardRect.bottom - 40f * sx
+        progressRect.set(progRight - progW, progY - progH / 2f, progRight, progY + progH / 2f)
+
+        // Pre-build Glassmorphism diagonal sheen & specular rim shaders
+        if (isGlass) {
+            cardPaint.shader = LinearGradient(
+                cardRect.left, cardRect.top, cardRect.right, cardRect.bottom,
+                intArrayOf(
+                    ColorUtils.setAlphaComponent(AColor.WHITE, 56),
+                    ColorUtils.setAlphaComponent(AColor.WHITE, 28),
+                    ColorUtils.setAlphaComponent(AColor.BLACK, 42),
+                ),
+                floatArrayOf(0f, 0.48f, 1f),
+                Shader.TileMode.CLAMP,
+            )
+            glassSheenPaint.shader = LinearGradient(
+                cardRect.left, cardRect.top, cardRect.left, cardRect.top + cardRect.height() * 0.42f,
+                intArrayOf(
+                    ColorUtils.setAlphaComponent(AColor.WHITE, 46),
+                    ColorUtils.setAlphaComponent(AColor.WHITE, 0),
+                ),
+                null,
+                Shader.TileMode.CLAMP,
+            )
+            glassBorderPaint.strokeWidth = (2.2f * sx).coerceAtLeast(1.2f)
+            glassBorderPaint.shader = LinearGradient(
+                cardRect.left, cardRect.top, cardRect.right, cardRect.bottom,
+                intArrayOf(
+                    ColorUtils.setAlphaComponent(AColor.WHITE, 145),
+                    ColorUtils.setAlphaComponent(AColor.WHITE, 38),
+                    ColorUtils.setAlphaComponent(AColor.WHITE, 78),
+                ),
+                floatArrayOf(0f, 0.52f, 1f),
+                Shader.TileMode.CLAMP,
+            )
+        } else {
+            cardPaint.shader = null
+            cardPaint.color = colors.cardBg
+        }
+
+        // Pre-build reusable radial orb shaders centered at (0,0) for zero-alloc animation!
+        val orbRadius = maxOf(w, h) * 0.72f
+        orbShaders = orbPalette.map { orbColor ->
+            RadialGradient(
+                0f, 0f, orbRadius,
+                intArrayOf(
+                    ColorUtils.setAlphaComponent(orbColor, if (theme == LyricCardTheme.LIGHT) 95 else if (isGlass) 225 else 150),
+                    ColorUtils.setAlphaComponent(orbColor, if (theme == LyricCardTheme.LIGHT) 36 else if (isGlass) 110 else 60),
+                    ColorUtils.setAlphaComponent(orbColor, 0),
+                ),
+                floatArrayOf(0f, 0.50f, 1f),
+                Shader.TileMode.CLAMP,
+            )
+        }
 
         // Pre-build center-cropped square artwork & logo shaders
         scaledArt?.recycle()
@@ -310,12 +465,16 @@ internal class LyricCardFrameRenderer(
         val bFm = brandPaint.fontMetrics
         brandBase = logoRect.centerY() - (bFm.ascent + bFm.descent) / 2f
 
-        // Pre-build reusable feathered horizontal sweep shader (zero per-frame alloc!)
-        featherPx = (52f * sx).coerceAtLeast(18f)
+        // Pre-build reusable 5-stop ultra-silky cubic smoothstep horizontal sweep shader!
+        featherPx = (78f * sx).coerceAtLeast(26f)
         val dimColor = ColorUtils.setAlphaComponent(colors.primaryText, (dimAlpha * 255f).toInt())
+        val p1 = ColorUtils.blendARGB(colors.primaryText, dimColor, 0.12f)
+        val p2 = ColorUtils.blendARGB(colors.primaryText, dimColor, 0.50f)
+        val p3 = ColorUtils.blendARGB(colors.primaryText, dimColor, 0.84f)
         sweepShader = LinearGradient(
             0f, 0f, featherPx, 0f,
-            colors.primaryText, dimColor,
+            intArrayOf(colors.primaryText, p1, p2, p3, dimColor),
+            floatArrayOf(0f, 0.24f, 0.54f, 0.80f, 1f),
             Shader.TileMode.CLAMP,
         )
         currentScrollY = 0f
@@ -325,126 +484,273 @@ internal class LyricCardFrameRenderer(
         ensureLayout(width, height)
         val sweep = sweepShader
 
-        // 1) Solid 9:16 outer Story background
+        // 1) Animated drifting 3-orb gradient Story backdrop (never static!)
         canvas.drawColor(colors.outerBg)
+        val phase = ((songPosMs - window.startMs) / 1_000.0).toFloat() * 0.62f
+        val wf = width.toFloat()
+        val hf = height.toFloat()
+        if (orbShaders.size >= 3) {
+            orbMatrix.setTranslate(wf * (0.24f + 0.36f * sin(phase)), hf * (0.18f + 0.16f * cos(phase * 0.85f)))
+            orbShaders[0].setLocalMatrix(orbMatrix)
+            orbPaint.shader = orbShaders[0]
+            canvas.drawRect(0f, 0f, wf, hf, orbPaint)
 
-        // 2) Soft shadow + centered rounded floating card
+            orbMatrix.setTranslate(wf * (0.78f - 0.36f * cos(phase * 0.9f)), hf * (0.50f + 0.22f * sin(phase * 1.1f)))
+            orbShaders[1].setLocalMatrix(orbMatrix)
+            orbPaint.shader = orbShaders[1]
+            canvas.drawRect(0f, 0f, wf, hf, orbPaint)
+
+            orbMatrix.setTranslate(wf * (0.48f + 0.30f * sin(phase * 0.78f + 2.0f)), hf * (0.85f - 0.14f * cos(phase * 0.95f + 1.1f)))
+            orbShaders[2].setLocalMatrix(orbMatrix)
+            orbPaint.shader = orbShaders[2]
+            canvas.drawRect(0f, 0f, wf, hf, orbPaint)
+        }
+
+        // 2) Soft shadow + centered rounded floating card (with true frosted Glass sheen & specular rim!)
         canvas.drawRoundRect(shadowRect, cardRadius, cardRadius, shadowPaint)
         canvas.drawRoundRect(cardRect, cardRadius, cardRadius, cardPaint)
-
-        // 3) Center-cropped 1:1 album artwork
-        if (scaledArt != null) {
-            canvas.drawRoundRect(artRect, artRadius, artRadius, artPaint)
-        } else {
-            canvas.drawRoundRect(artRect, artRadius, artRadius, placeholderArtPaint)
+        if (isGlass) {
+            canvas.drawRoundRect(cardRect, cardRadius, cardRadius, glassSheenPaint)
+            canvas.drawRoundRect(cardRect, cardRadius, cardRadius, glassBorderPaint)
         }
 
-        // 4) Vertically centered Title & Artist
-        canvas.drawText(titleText, textLeft, titleBase, titlePaint)
-        canvas.drawText(artistText, textLeft, artistBase, artistPaint)
-
-        // 5) Compute smooth auto-scroll offset if user selected many lines exceeding card height!
-        val activeIdx = window.lines.indexOfLast { it.timeMs <= songPosMs }.coerceAtLeast(0)
-        val maxScroll = (totalLyricsH - lyricsClipH).coerceAtLeast(0f)
-        val targetScroll = if (maxScroll > 1f && activeIdx in lineLayouts.indices) {
-            val lineCenter = lineTops[activeIdx] + lineLayouts[activeIdx].height * 0.5f
-            (lineCenter - lyricsClipH * 0.42f).coerceIn(0f, maxScroll)
-        } else 0f
-        currentScrollY = if (abs(targetScroll - currentScrollY) > maxScroll * 0.6f) {
-            targetScroll
-        } else {
-            currentScrollY + (targetScroll - currentScrollY) * 0.14f
+        // 3) Optional header: center-cropped 1:1 album artwork + vertically centered Title & Artist
+        if (style.showHeader) {
+            if (scaledArt != null) {
+                canvas.drawRoundRect(artRect, artRadius, artRadius, artPaint)
+            } else {
+                canvas.drawRoundRect(artRect, artRadius, artRadius, placeholderArtPaint)
+            }
+            canvas.drawText(titleText, textLeft, titleBase, titlePaint)
+            canvas.drawText(artistText, textLeft, artistBase, artistPaint)
         }
 
-        // 6) Smooth line-by-line + letter-by-letter feathered sweep animation inside clipped card area
-        canvas.save()
-        canvas.clipRect(lyricsLeft - 8f, lyricsTop - 6f, cardRect.right - (lyricsLeft - cardRect.left) + 8f, lyricsTop + lyricsClipH + 6f)
-
-        lineLayouts.forEachIndexed { idx, layout ->
-            val line = window.lines[idx]
-            val start = line.timeMs
-            val end = window.lineEndMs[idx].coerceAtLeast(start + 300L)
-            val span = (end - start).coerceAtLeast(300L).toFloat()
-
-            val drawY = lyricsTop + lineTops[idx] - currentScrollY
-            if (drawY + layout.height < lyricsTop - 20f || drawY > lyricsTop + lyricsClipH + 20f) {
-                return@forEachIndexed
+        // 4) Lyrics rendering: SINGLE spotlight mode (one line ONLY, slides UP & fades!) or STACK mode
+        if (style.layout == LyricVideoLayout.SINGLE) {
+            drawSingleLineSpotlight(canvas, songPosMs, sweep)
+        } else {
+            // Compute smooth auto-scroll offset if user selected many lines exceeding card height
+            val activeIdx = window.lines.indexOfLast { it.timeMs <= songPosMs }.coerceAtLeast(0)
+            val maxScroll = (totalLyricsH - lyricsClipH).coerceAtLeast(0f)
+            val targetScroll = if (maxScroll > 1f && activeIdx in lineLayouts.indices) {
+                val lineCenter = lineTops[activeIdx] + lineLayouts[activeIdx].height * 0.5f
+                (lineCenter - lyricsClipH * 0.42f).coerceIn(0f, maxScroll)
+            } else 0f
+            currentScrollY = if (abs(targetScroll - currentScrollY) > maxScroll * 0.6f) {
+                targetScroll
+            } else {
+                currentScrollY + (targetScroll - currentScrollY) * 0.14f
             }
 
-            val isBefore = songPosMs < start
-            val isAfter = songPosMs >= end
-            val isActive = !isBefore && !isAfter
-            val tp = layout.paint
-
             canvas.save()
-            canvas.translate(lyricsLeft, drawY)
+            canvas.clipRect(lyricsLeft - 8f, lyricsTop - 6f, cardRect.right - (lyricsLeft - cardRect.left) + 8f, lyricsTop + lyricsClipH + 6f)
 
-            if (!isActive || sweep == null) {
-                tp.shader = null
-                tp.color = colors.primaryText
-                val a = if (isAfter) sungAlpha else dimAlpha
-                tp.alpha = (a * 255f).toInt().coerceIn(0, 255)
-                layout.draw(canvas)
-            } else {
-                val revealedChars = if (line.isWordSynced) {
-                    line.revealedChars(songPosMs)
-                } else {
-                    (((songPosMs - start) / span).coerceIn(0f, 1f)) * line.text.length
+            lineLayouts.forEachIndexed { idx, layout ->
+                val line = window.lines[idx]
+                val start = line.timeMs
+                val end = window.lineEndMs[idx].coerceAtLeast(start + 300L)
+                val drawY = lyricsTop + lineTops[idx] - currentScrollY
+                if (drawY + layout.height < lyricsTop - 20f || drawY > lyricsTop + lyricsClipH + 20f) {
+                    return@forEachIndexed
                 }
-                val textLen = line.text.length.coerceAtLeast(1)
-
-                for (vl in 0 until layout.lineCount) {
-                    val ls = layout.getLineStart(vl)
-                    val le = layout.getLineEnd(vl)
-                    val rawTop = layout.getLineTop(vl).toFloat()
-                    val rawBot = layout.getLineBottom(vl).toFloat()
-                    // Non-overlapping midpoint bounds so zero horizontal seam lines ever appear across glyphs.
-                    val clipTop = if (vl == 0) rawTop - 8f else (layout.getLineBottom(vl - 1).toFloat() + rawTop) * 0.5f
-                    val clipBot = if (vl == layout.lineCount - 1) rawBot + 8f else (rawBot + layout.getLineTop(vl + 1).toFloat()) * 0.5f
-                    val leftX = layout.getLineLeft(vl)
-                    val rightX = layout.getLineRight(vl)
-
-                    canvas.save()
-                    canvas.clipRect(-8f, clipTop, layout.width + 8f, clipBot)
-                    when {
-                        revealedChars >= le || revealedChars >= textLen -> {
-                            tp.shader = null
-                            tp.color = colors.primaryText
-                            tp.alpha = 255
-                        }
-                        revealedChars <= ls -> {
-                            tp.shader = null
-                            tp.color = colors.primaryText
-                            tp.alpha = (dimAlpha * 255f).toInt()
-                        }
-                        else -> {
-                            val cutX = charXPosition(layout, revealedChars, ls, le, leftX, rightX, line.isWordSynced)
-                            val rowWidth = (rightX - leftX).coerceAtLeast(1f)
-                            val prog = ((cutX - leftX) / rowWidth).coerceIn(0f, 1f)
-                            val sweepEnd = cutX + featherPx * (1f - prog)
-                            sweepMatrix.setTranslate(sweepEnd - featherPx, 0f)
-                            sweep.setLocalMatrix(sweepMatrix)
-                            tp.shader = sweep
-                            tp.alpha = 255
-                        }
-                    }
-                    layout.draw(canvas)
-                    canvas.restore()
-                }
-                tp.shader = null
+                drawSweptLayout(canvas, layout, line, start, end, drawY, songPosMs, 1f, sweep)
             }
             canvas.restore()
         }
-        canvas.restore()
 
-        // 7) Real Saturn app logo + "Saturn" wordmark at bottom-left
-        if (scaledLogo != null) {
-            canvas.drawRoundRect(logoRect, logoRect.width() / 2f, logoRect.width() / 2f, logoPaint)
-        } else {
-            val disc = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = colors.primaryText }
-            canvas.drawCircle(logoRect.centerX(), logoRect.centerY(), logoRect.width() * 0.42f, disc)
+        // 5) Optional Saturn logo + wordmark & clip progress pill
+        if (style.showBrand) {
+            if (scaledLogo != null) {
+                canvas.drawRoundRect(logoRect, logoRect.width() / 2f, logoRect.width() / 2f, logoPaint)
+            } else {
+                val disc = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = colors.primaryText }
+                canvas.drawCircle(logoRect.centerX(), logoRect.centerY(), logoRect.width() * 0.42f, disc)
+            }
+            canvas.drawText("Saturn", logoRect.right + (16f * sxScale), brandBase, brandPaint)
         }
-        canvas.drawText("Saturn", logoRect.right + (16f * (width / 1080f)), brandBase, brandPaint)
+
+        if (style.showProgressBar) {
+            val clipFrac = ((songPosMs - window.startMs).toFloat() / window.durationMs.toFloat()).coerceIn(0f, 1f)
+            val prRadius = progressRect.height() / 2f
+            canvas.drawRoundRect(progressRect, prRadius, prRadius, progressTrackPaint)
+            progressFillRect.set(
+                progressRect.left,
+                progressRect.top,
+                progressRect.left + progressRect.width() * clipFrac.coerceAtLeast(0.03f),
+                progressRect.bottom,
+            )
+            canvas.drawRoundRect(progressFillRect, prRadius, prRadius, progressFillPaint)
+        }
+    }
+
+    /**
+     * Cinematic ONE-line-only spotlight:
+     * - Strictly ONE line visible at a time, vertically centered in the card
+     * - When line `i` ends, it smoothly slides UP & fades OUT (ease-out cubic)
+     * - Only AFTER line `i` clears does line `i+1` slide UP from below & fade IN to center
+     * - Zero overlapping neighbor lines while any line is singing!
+     */
+    private fun drawSingleLineSpotlight(
+        canvas: Canvas,
+        songPosMs: Long,
+        sweep: LinearGradient?,
+    ) {
+        val count = lineLayouts.size
+        if (count == 0) return
+        val centerY = (lyricsAreaTop + lyricsAreaBottom) * 0.5f
+
+        var chosenIdx = -1
+        var offsetY = 0f
+        var lineAlpha = 0f
+
+        for (i in 0 until count) {
+            val line = window.lines[i]
+            val start = line.timeMs
+            val end = window.lineEndMs[i].coerceAtLeast(start + 300L)
+            val nextStart = window.lines.getOrNull(i + 1)?.timeMs ?: (window.endMs + 400L)
+            val prevEnd = if (i > 0) window.lineEndMs[i - 1].coerceAtLeast(window.lines[i - 1].timeMs + 300L) else window.startMs
+
+            val enterGap = (start - prevEnd).coerceAtLeast(0L)
+            val enterMs = if (i == 0) {
+                260L.coerceAtMost((start - window.startMs).coerceAtLeast(180L))
+            } else {
+                minOf(240L, (enterGap * 0.50f).toLong().coerceAtLeast(110L))
+            }
+            val exitGap = (nextStart - end).coerceAtLeast(0L)
+            val exitMs = if (i == count - 1) {
+                280L
+            } else {
+                minOf(220L, (exitGap * 0.48f).toLong().coerceAtLeast(110L))
+            }
+
+            // 1) Actively singing: strictly 100% solid dead-center
+            if (songPosMs in start until end) {
+                chosenIdx = i
+                offsetY = 0f
+                lineAlpha = 1f
+                break
+            }
+            // 2) Sliding UP & fading OUT right after finishing
+            if (songPosMs >= end && songPosMs < end + exitMs) {
+                val p = ((songPosMs - end).toFloat() / exitMs.toFloat()).coerceIn(0f, 1f)
+                val eased = p * p * (3f - 2f * p)
+                chosenIdx = i
+                offsetY = -slidePx * eased
+                lineAlpha = 1f - eased
+                break
+            }
+            // 3) Sliding UP from below & fading IN just before next vocal starts
+            if (songPosMs >= start - enterMs && songPosMs < start) {
+                val p = ((songPosMs - (start - enterMs)).toFloat() / enterMs.toFloat()).coerceIn(0f, 1f)
+                val inv = 1f - p
+                val eased = 1f - inv * inv * inv
+                chosenIdx = i
+                offsetY = slidePx * (1f - eased)
+                lineAlpha = eased
+                break
+            }
+        }
+
+        if (chosenIdx < 0) {
+            // Very start or very end rest margin
+            val firstStart = window.lines.first().timeMs
+            if (songPosMs < firstStart) {
+                chosenIdx = 0
+                offsetY = slidePx * 0.65f
+                lineAlpha = 0.0f
+            } else {
+                return
+            }
+        }
+
+        if (lineAlpha <= 0.01f) return
+        val layout = lineLayouts[chosenIdx]
+        val line = window.lines[chosenIdx]
+        val start = line.timeMs
+        val end = window.lineEndMs[chosenIdx].coerceAtLeast(start + 300L)
+        val drawY = centerY - layout.height * 0.5f + offsetY
+
+        canvas.save()
+        canvas.clipRect(lyricsLeft - 12f, lyricsAreaTop - 12f, cardRect.right - (lyricsLeft - cardRect.left) + 12f, lyricsAreaBottom + 12f)
+        drawSweptLayout(canvas, layout, line, start, end, drawY, songPosMs, lineAlpha, sweep)
+        canvas.restore()
+    }
+
+    private fun drawSweptLayout(
+        canvas: Canvas,
+        layout: StaticLayout,
+        line: LyricLine,
+        start: Long,
+        end: Long,
+        drawY: Float,
+        songPosMs: Long,
+        opacity: Float,
+        sweep: LinearGradient?,
+    ) {
+        val span = (end - start).coerceAtLeast(300L).toFloat()
+        val isBefore = songPosMs < start
+        val isAfter = songPosMs >= end
+        val isActive = !isBefore && !isAfter
+        val tp = layout.paint
+        val alphaMult = opacity.coerceIn(0f, 1f)
+
+        canvas.save()
+        canvas.translate(lyricsLeft, drawY)
+
+        if (!isActive || sweep == null) {
+            tp.shader = null
+            tp.color = colors.primaryText
+            val baseA = if (isAfter) sungAlpha else dimAlpha
+            tp.alpha = (baseA * alphaMult * 255f).toInt().coerceIn(0, 255)
+            layout.draw(canvas)
+        } else {
+            val revealedChars = if (line.isWordSynced) {
+                line.revealedChars(songPosMs)
+            } else {
+                (((songPosMs - start) / span).coerceIn(0f, 1f)) * line.text.length
+            }
+            val textLen = line.text.length.coerceAtLeast(1)
+
+            for (vl in 0 until layout.lineCount) {
+                val ls = layout.getLineStart(vl)
+                val le = layout.getLineEnd(vl)
+                val rawTop = layout.getLineTop(vl).toFloat()
+                val rawBot = layout.getLineBottom(vl).toFloat()
+                val clipTop = if (vl == 0) rawTop - 10f else (layout.getLineBottom(vl - 1).toFloat() + rawTop) * 0.5f
+                val clipBot = if (vl == layout.lineCount - 1) rawBot + 10f else (rawBot + layout.getLineTop(vl + 1).toFloat()) * 0.5f
+                val leftX = layout.getLineLeft(vl)
+                val rightX = layout.getLineRight(vl)
+
+                canvas.save()
+                canvas.clipRect(-10f, clipTop, layout.width + 10f, clipBot)
+                when {
+                    revealedChars >= le || revealedChars >= textLen -> {
+                        tp.shader = null
+                        tp.color = colors.primaryText
+                        tp.alpha = (alphaMult * 255f).toInt().coerceIn(0, 255)
+                    }
+                    revealedChars <= ls -> {
+                        tp.shader = null
+                        tp.color = colors.primaryText
+                        tp.alpha = (dimAlpha * alphaMult * 255f).toInt().coerceIn(0, 255)
+                    }
+                    else -> {
+                        val cutX = charXPosition(layout, revealedChars, ls, le, leftX, rightX, line.isWordSynced)
+                        val rowWidth = (rightX - leftX).coerceAtLeast(1f)
+                        val prog = ((cutX - leftX) / rowWidth).coerceIn(0f, 1f)
+                        val sweepEnd = cutX + featherPx * (1f - prog)
+                        sweepMatrix.setTranslate(sweepEnd - featherPx, 0f)
+                        sweep.setLocalMatrix(sweepMatrix)
+                        tp.shader = sweep
+                        tp.alpha = (alphaMult * 255f).toInt().coerceIn(0, 255)
+                    }
+                }
+                layout.draw(canvas)
+                canvas.restore()
+            }
+            tp.shader = null
+        }
+        canvas.restore()
     }
 
     private fun charXPosition(
@@ -493,6 +799,7 @@ suspend fun exportLyricShareVideo(
     theme: LyricCardTheme,
     artwork: Bitmap?,
     appLogo: Bitmap?,
+    style: LyricStudioStyle = LyricStudioStyle(),
     onProgress: (stage: String, fraction: Float) -> Unit,
 ): LyricVideoResult? = withContext(Dispatchers.IO) {
     val shareDir = File(context.cacheDir, "share").apply { mkdirs() }
@@ -566,10 +873,42 @@ suspend fun exportLyricShareVideo(
         var muxerAudioTrack = -1
         var muxerStarted = false
 
-        val renderer = LyricCardFrameRenderer(context, song, window, theme, artwork, appLogo)
-        val totalFrames = ((window.durationMs * chosenFps) / 1_000L).toInt().coerceAtLeast(chosenFps)
+        val renderer = LyricCardFrameRenderer(context, song, window, theme, artwork, appLogo, style)
         val bufferInfo = MediaCodec.BufferInfo()
         var outputFrameIndex = 0L
+
+        // Pre-seek audio FIRST and align video frames to the exact first AAC packet timestamp!
+        // Eliminates A/V sync drift caused by SEEK_TO_CLOSEST_SYNC snapping away from window.startMs.
+        val rawStartUs = window.startMs * 1_000L
+        var actualAudioStartUs = rawStartUs
+        var audioReady = false
+        if (audioExtractor != null && audioTrackIndex >= 0) {
+            try {
+                audioExtractor.selectTrack(audioTrackIndex)
+                audioExtractor.seekTo(rawStartUs, MediaExtractor.SEEK_TO_PREVIOUS_SYNC)
+                while (true) {
+                    val t = audioExtractor.sampleTime
+                    if (t < 0L || t >= rawStartUs - 20_000L) break
+                    if (!audioExtractor.advance()) break
+                }
+                val landed = audioExtractor.sampleTime
+                if (landed >= 0L && abs(landed - rawStartUs) <= 450_000L) {
+                    actualAudioStartUs = landed
+                    audioReady = true
+                } else if (landed >= 0L) {
+                    audioExtractor.seekTo(rawStartUs, MediaExtractor.SEEK_TO_CLOSEST_SYNC)
+                    val fallback = audioExtractor.sampleTime
+                    if (fallback >= 0L) {
+                        actualAudioStartUs = fallback
+                        audioReady = true
+                    }
+                }
+            } catch (e: Exception) {
+                Log.w(VIDEO_TAG, "Audio pre-seek failed: ${e.message}")
+            }
+        }
+        val alignedStartMs = (actualAudioStartUs / 1_000L).coerceAtLeast(0L)
+        val totalFrames = ((window.durationMs * chosenFps) / 1_000L).toInt().coerceAtLeast(chosenFps)
 
         fun drainEncoder(endOfStream: Boolean) {
             if (endOfStream) encoder.signalEndOfInputStream()
@@ -614,7 +953,7 @@ suspend fun exportLyricShareVideo(
         try {
             for (frame in 0 until totalFrames) {
                 coroutineContext.ensureActive()
-                val songPosMs = window.startMs + (frame * 1_000L) / chosenFps
+                val songPosMs = alignedStartMs + (frame * 1_000L) / chosenFps
                 val canvas = inputSurface.lockHardwareCanvas()
                 try {
                     renderer.draw(canvas, VIDEO_W, VIDEO_H, songPosMs)
@@ -631,37 +970,30 @@ suspend fun exportLyricShareVideo(
 
             var wroteAudio = false
             var audioSamples = 0
-            if (muxerStarted && audioExtractor != null && audioTrackIndex >= 0 && muxerAudioTrack >= 0) {
+            if (muxerStarted && audioReady && audioExtractor != null && audioTrackIndex >= 0 && muxerAudioTrack >= 0) {
                 onProgress("Adding audio...", 0.94f)
-                val startUs = window.startMs * 1_000L
                 val maxDurUs = window.durationMs * 1_000L
-                val endUs = startUs + maxDurUs
-                audioExtractor.selectTrack(audioTrackIndex)
-                audioExtractor.seekTo(startUs, MediaExtractor.SEEK_TO_CLOSEST_SYNC)
+                val endUs = actualAudioStartUs + maxDurUs
 
                 val sampleBuf = ByteBuffer.allocate(256 * 1024)
                 val sampleInfo = MediaCodec.BufferInfo()
-                var basePtsUs = -1L
                 while (true) {
                     coroutineContext.ensureActive()
                     val size = audioExtractor.readSampleData(sampleBuf, 0)
                     if (size < 0) break
                     val sampleTimeUs = audioExtractor.sampleTime
                     if (sampleTimeUs < 0L || sampleTimeUs > endUs) break
-                    if (sampleTimeUs >= startUs - 40_000L) {
-                        if (basePtsUs < 0L) basePtsUs = sampleTimeUs
-                        val relPtsUs = (sampleTimeUs - basePtsUs).coerceAtLeast(0L)
-                        if (relPtsUs > maxDurUs) break
-                        sampleInfo.set(
-                            0,
-                            size,
-                            relPtsUs,
-                            audioExtractor.sampleFlags and MediaExtractor.SAMPLE_FLAG_SYNC,
-                        )
-                        muxer.writeSampleData(muxerAudioTrack, sampleBuf, sampleInfo)
-                        wroteAudio = true
-                        audioSamples++
-                    }
+                    val relPtsUs = (sampleTimeUs - actualAudioStartUs).coerceAtLeast(0L)
+                    if (relPtsUs > maxDurUs) break
+                    sampleInfo.set(
+                        0,
+                        size,
+                        relPtsUs,
+                        audioExtractor.sampleFlags and MediaExtractor.SAMPLE_FLAG_SYNC,
+                    )
+                    muxer.writeSampleData(muxerAudioTrack, sampleBuf, sampleInfo)
+                    wroteAudio = true
+                    audioSamples++
                     audioExtractor.advance()
                 }
             }

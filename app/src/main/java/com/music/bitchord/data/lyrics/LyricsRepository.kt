@@ -179,11 +179,16 @@ object LyricsRepository {
         }
         val documents = SharedDocuments(this)
 
-        // Genius is a plain text web scraper. To preserve bandwidth and avoid rate-limiting,
-        // it starts lazily and is only contacted if all higher-priority synced sources miss.
+        // Both Genius and Lyrics.ovh are plain-text fallbacks started strictly lazily
+        // only when all synced providers miss (zero wasted bandwidth or rate limits).
         val racing: List<Pair<LyricsSource, Deferred<Result?>>> = sequence.map { source ->
-            val startMode = if (source == LyricsSource.GENIUS) kotlinx.coroutines.CoroutineStart.LAZY else kotlinx.coroutines.CoroutineStart.DEFAULT
+            val isLazyFallback = source == LyricsSource.GENIUS || source == LyricsSource.LYRICS_OVH
+            val startMode = if (isLazyFallback) kotlinx.coroutines.CoroutineStart.LAZY else kotlinx.coroutines.CoroutineStart.DEFAULT
             source to async(Dispatchers.IO, start = startMode) {
+                if (!isLazyFallback && SmartLyricsSelector.isCoolingDown(source)) {
+                    onSourceCancelled?.invoke(source)
+                    return@async null
+                }
                 onSourceStarted?.invoke(source)
                 try {
                     val needsIdentify = source == LyricsSource.LRC_RED || source == LyricsSource.BINI_LYRICS
@@ -213,11 +218,15 @@ object LyricsRepository {
         }
 
         try {
-            pick(
-                racing = racing.map { (source, job) -> source to suspend { job.await() } },
+            val winner = SmartLyricsSelector.selectBest(
+                racing = racing,
                 prioritizeSyllableSync = prioritizeSyllableSync,
                 durationMs = durationMs,
             )
+            winner?.let { (res, verdict) ->
+                android.util.Log.d("SmartLyrics", SmartLyricsSelector.formatTelemetry(verdict))
+                res
+            }
         } finally {
             // Whoever lost the race is no longer worth waiting on, and
             // coroutineScope will not return while they are still running.
@@ -358,6 +367,7 @@ object LyricsRepository {
             LyricsSource.LRCLIB -> LrcLib.lyrics(title, artist, durationMs)
             LyricsSource.KUGOU -> KuGou.lyrics(title, artist, durationMs, album)
             LyricsSource.MEGALOBIZ -> Megalobiz.lyrics(title, artist)
+            LyricsSource.LYRICS_OVH -> LyricsOvh.lyrics(title, artist)
             LyricsSource.GENIUS -> Genius.lyrics(title, artist)
         }
         // An instrumental's "pure music, please enjoy" is no lyrics, whoever relays it.

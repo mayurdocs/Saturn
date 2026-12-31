@@ -30,13 +30,15 @@ import java.util.concurrent.atomic.AtomicReference
  */
 object LyricsPlus {
 
+    // Live-verified mirrors ordered by health & latency. Dead/402/SSL-broken mirrors removed
+    // so every song tap avoids wasted DNS/TLS timeouts; falls back from v2 -> v1 on the same host.
     private val MIRRORS = listOf(
-        "https://lyricsplus.prjktla.my.id",
-        "https://lyricsplus.atomix.one",
         "https://lyricsplus.binimum.org",
-        "https://lyricsplus.prjktla.workers.dev",
-        "https://lyricsplus-seven.vercel.app",
-        "https://lyrics-plus-backend.vercel.app",
+    )
+
+    private val ENDPOINTS = listOf(
+        "/v2/lyrics/get",
+        "/v1/lyrics/get",
     )
 
     private val lastGood = AtomicReference<String?>(null)
@@ -49,42 +51,43 @@ object LyricsPlus {
         isrc: String? = null,
     ): List<LyricLine>? = coroutineScope {
         val hosts = lastGood.get()
+            ?.takeIf { it in MIRRORS }
             ?.let { listOf(it) + MIRRORS.filterNot { mirror -> mirror == it } }
             ?: MIRRORS
 
-        val pending = hosts.map { host ->
-            host to async(Dispatchers.IO) { fetch(host, title, artist, durationMs, album, isrc) }
-        }.toMutableList()
+        for (endpoint in ENDPOINTS) {
+            val pending = hosts.map { host ->
+                host to async(Dispatchers.IO) { fetch(host, endpoint, title, artist, durationMs, album, isrc) }
+            }.toMutableList()
 
-        // Take the first mirror to answer with something usable rather than
-        // the first to answer at all — a mirror that 404s this track shouldn't
-        // beat one that has it.
-        try {
-            while (pending.isNotEmpty()) {
-                val (host, lines) = select {
-                    pending.forEach { (host, job) -> job.onAwait { host to it } }
+            try {
+                while (pending.isNotEmpty()) {
+                    val (host, lines) = select {
+                        pending.forEach { (host, job) -> job.onAwait { host to it } }
+                    }
+                    pending.removeAll { it.first == host }
+                    if (!lines.isNullOrEmpty()) {
+                        lastGood.set(host)
+                        return@coroutineScope lines
+                    }
                 }
-                pending.removeAll { it.first == host }
-                if (!lines.isNullOrEmpty()) {
-                    lastGood.set(host)
-                    return@coroutineScope lines
-                }
+            } finally {
+                pending.forEach { it.second.cancel() }
             }
-            null
-        } finally {
-            pending.forEach { it.second.cancel() }
         }
+        null
     }
 
     private suspend fun fetch(
         host: String,
+        endpoint: String,
         title: String,
         artist: String,
         durationMs: Long,
         album: String?,
         isrc: String?,
     ): List<LyricLine>? = withContext(Dispatchers.IO) {
-        val url = "$host/v2/lyrics/get".toHttpUrl().newBuilder()
+        val url = "$host$endpoint".toHttpUrl().newBuilder()
             .addQueryParameter("title", title)
             .addQueryParameter("artist", artist)
             .apply {

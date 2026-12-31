@@ -102,8 +102,10 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.LocalLocale
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.text.PlatformTextStyle
 import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.Hyphens
 import androidx.compose.ui.text.style.LineBreak
@@ -135,10 +137,10 @@ import kotlin.random.Random
 
 // ---- Exact BitChord / Apple-Music Lyric Metrics & Curves ----
 private const val UNSUNG_ALPHA = 0.40f
-private const val GLOW_ALPHA = 0.65f
-private val GLOW_RADIUS = 6.dp
+private const val GLOW_ALPHA = 0.62f
+private val GLOW_RADIUS = 7.dp
 private val GLOW_ROOM = 8.dp
-private val WIPE_FEATHER = 34.dp
+private val WIPE_FEATHER = 48.dp
 private val WORD_RISE = 2.2.dp
 private const val GROW_HEADROOM = 3f
 private val DUET_LANE = 44.dp
@@ -220,6 +222,9 @@ fun SaturnLyricsPanel(
     playbackSpeed: Float = 1f,
     songDurationMs: Long = song.durationSeconds * 1000L,
     artworkColor: Color = Color(0xFF1C2438),
+    showHeader: Boolean = true,
+    onPausePlayback: () -> Unit = {},
+    onResumePlayback: () -> Unit = {},
 ) {
     val lyrics = lyricsState.lyrics
     val scope = rememberCoroutineScope()
@@ -373,7 +378,8 @@ fun SaturnLyricsPanel(
                 .fillMaxSize()
                 .padding(horizontal = 16.dp),
         ) {
-        // Apple Music-style Lyrics header: 48dp art · Title + UPPERCASE Artist · frosted ••• menu (Translate / Rom inside!).
+        // Apple Music-style Lyrics header (hidden in Landscape two-pane mode where artwork & title sit on the left!).
+        if (showHeader) {
         Row(
             modifier = Modifier
                 .fillMaxWidth()
@@ -480,9 +486,10 @@ fun SaturnLyricsPanel(
                 }
             }
         }
+        }
 
-        // Premium 1-tap frosted lyrics utility strip (Language selector & Romanize right at your thumb!).
-        if (baseLines.isNotEmpty()) {
+        // Premium 1-tap frosted lyrics utility strip (shown cleanly under header in portrait; hidden on bare landscape pane).
+        if (showHeader && baseLines.isNotEmpty()) {
             val isTranslated = subMode == SubMode.TRANSLATED
             val isRomanized = subMode == SubMode.ROMANIZED
             val activeLangName = remember(targetLang) {
@@ -818,6 +825,9 @@ fun SaturnLyricsPanel(
             allLines = baseLines,
             selectedIndices = selectedIndices,
             songDurationMs = songDurationMs,
+            isBackgroundPlaying = isPlaying,
+            onPauseBackground = onPausePlayback,
+            onResumeBackground = onResumePlayback,
             onDismiss = { showShareSheet = false },
         )
     }
@@ -1262,7 +1272,7 @@ private fun rememberSmoothLyricClock(
 
     LaunchedEffect(trackKey, positionMs, isPlaying) {
         val current = latestLive().coerceAtLeast(0L)
-        if (!isPlaying || abs(current - clock.longValue) > 650L) {
+        if (!isPlaying || abs(current - clock.longValue) > 380L) {
             clock.longValue = current
         }
     }
@@ -1281,25 +1291,27 @@ private fun rememberSmoothLyricClock(
                     anchorMs = latestLive().coerceAtLeast(0L).toDouble()
                 }
                 val speed = latestSpeed.toDouble()
-                // Resync directly against ExoPlayer every ~120ms without touching StateFlow.
-                if (frameNanos - lastSampleNanos >= 120_000_000L) {
+                // Tight 60ms ExoPlayer phase-lock keeps letter-by-letter sweep locked right on the vocal
+                // without triggering StateFlow recompositions.
+                if (frameNanos - lastSampleNanos >= 60_000_000L) {
                     lastSampleNanos = frameNanos
                     val playerMs = latestLive().coerceAtLeast(0L).toDouble()
                     val predicted = anchorMs + ((frameNanos - anchorNanos) / 1_000_000.0) * speed
                     val delta = playerMs - predicted
-                    if (abs(delta) > 450.0) {
+                    if (abs(delta) > 260.0) {
                         anchorMs = playerMs
                         anchorNanos = frameNanos
-                    } else if (abs(delta) > 12.0) {
-                        // Gentle PLL phase-lock so sweep velocity never stutters.
-                        anchorMs = predicted + delta * 0.30
+                    } else if (abs(delta) > 14.0) {
+                        // Ultra-gentle PLL damping keeps sub-pixel sweep velocity silky smooth
+                        // while staying tightly phase-locked to ExoPlayer.
+                        anchorMs = predicted + delta * 0.24
                         anchorNanos = frameNanos
                     }
                 }
                 val report = latestReportMs.toDouble()
                 val elapsedMs = ((frameNanos - anchorNanos) / 1_000_000.0).coerceAtLeast(0.0) * speed
                 val nowMs = anchorMs + elapsedMs
-                if (abs(report - nowMs) > 1_600.0) {
+                if (abs(report - nowMs) > 1_200.0) {
                     anchorMs = report
                     anchorNanos = frameNanos
                     clock.longValue = report.toLong().coerceAtLeast(0L)
@@ -1369,16 +1381,18 @@ private fun SweptLyricLine(
     val joiningScript = remember(line.text) { hasIndicOrJoiningScript(line.text) }
     // Keep exact line.text for main lines so word/syllable indices stay 100% locked to provider spans!
     val displayText = line.text
-    // Give stacked Indic conjuncts & matras (Devanagari, Malayalam, Gurmukhi, Tamil, Arabic)
-    // ZERO letterSpacing (Android Minikin/HarfBuzz breaks Hindi shirorekha top bars into "tukde"
-    // whenever letterSpacing != 0.sp!), native Bold weight, and clean vertical row breathing room.
+    // Use native SansSerif font metrics + includeFontPadding=true + ZERO letterSpacing + native Bold
+    // for Hindi/Devanagari/Malayalam/Gurmukhi/Arabic! Eliminates Poppins-vs-Indic metric mismatch that
+    // clipped shirorekha top bars & upper/lower matras into "tukde" during sweep!
     val effectiveStyle = remember(style, joiningScript) {
         if (joiningScript) {
-            val bump = if (style.fontSize.value >= 26f) 9f else 5f
+            val bump = if (style.fontSize.value >= 26f) 12f else 6f
             style.copy(
+                fontFamily = FontFamily.SansSerif,
                 letterSpacing = 0.sp,
                 fontWeight = if (style.fontWeight == FontWeight.ExtraBold) FontWeight.Bold else style.fontWeight,
                 lineHeight = (style.lineHeight.value + bump).sp,
+                platformStyle = PlatformTextStyle(includeFontPadding = true),
                 hyphens = Hyphens.None,
                 lineBreak = LineBreak.Paragraph,
             )
@@ -1859,7 +1873,9 @@ private fun ContentDrawScope.sweepTo(
         val lead = if (rtl) (safeCharPos - featherPx).coerceAtLeast(lineLeft)
         else (safeCharPos + featherPx).coerceAtMost(lineRight)
 
-        val (clipLeft, clipRight) = if (rtl) lead - 2f to lineRight + 2f else lineLeft - 2f to lead + 2f
+        // Generous horizontal overhang padding prevents clipping leading/trailing Indic matras (e.g. ि / ा / ी).
+        val hPad = verticalPadPx.coerceAtLeast(16f)
+        val (clipLeft, clipRight) = if (rtl) (lead - hPad) to (lineRight + hPad) else (lineLeft - hPad) to (lead + hPad)
         if (clipLeft >= clipRight) continue
 
         val rawTop = layout.getLineTop(visualLine)
@@ -1871,11 +1887,15 @@ private fun ContentDrawScope.sweepTo(
             this@sweepTo.drawContent()
         }
         if (featherPx < 0.5f) continue
-        clipRect(left = lineLeft - 2f, top = top, right = lineRight + 2f, bottom = bottom) {
+        clipRect(left = lineLeft - hPad, top = top, right = lineRight + hPad, bottom = bottom) {
+            // 5-stop cubic smoothstep alpha-only mask for ultra-silky letter-by-letter melt
             drawRect(
                 brush = Brush.horizontalGradient(
-                    0f to Color.White,
-                    1f to Color.Transparent,
+                    0.00f to Color.White,
+                    0.26f to Color.White.copy(alpha = 0.88f),
+                    0.54f to Color.White.copy(alpha = 0.50f),
+                    0.80f to Color.White.copy(alpha = 0.16f),
+                    1.00f to Color.Transparent,
                     startX = safeCharPos,
                     endX = if (rtl) safeCharPos - featherPx else safeCharPos + featherPx,
                 ),
@@ -1905,12 +1925,19 @@ private fun isRtl(text: String): Boolean {
  *   so short lines never drag over instrumental gaps and long verses never rush.
  */
 internal fun estimateLineEndMs(line: LyricLine, nextLineMs: Long?): Long {
-    if (line.hasKnownEnd) return line.endMs.coerceAtLeast(line.timeMs + 450L)
+    if (line.hasKnownEnd) return line.endMs.coerceAtLeast(line.timeMs + 350L)
     val nonSpaceChars = line.text.count { !it.isWhitespace() }.coerceAtLeast(1)
-    val naturalDur = (nonSpaceChars * 68L + 380L).coerceIn(750L, 6_500L)
-    val naturalEnd = line.timeMs + naturalDur
-    val bound = nextLineMs?.takeIf { it > line.timeMs } ?: return naturalEnd
-    return minOf(naturalEnd, (bound - 80L).coerceAtLeast(line.timeMs + 450L))
+    val slot = nextLineMs?.takeIf { it > line.timeMs }?.let { it - line.timeMs }
+    val naturalDur = (nonSpaceChars * 74L + 320L).coerceIn(900L, 7_500L)
+    if (slot == null) return line.timeMs + naturalDur
+    // When the next line arrives within a normal singing slot (<= 4.5s), pace the sweep
+    // across ~92% of the slot so it finishes RIGHT as the singer finishes the line!
+    val targetDur = if (slot <= 4_500L) {
+        (slot * 0.92).toLong().coerceAtLeast(minOf(slot, 450L))
+    } else {
+        minOf(naturalDur, (slot - 180L).coerceAtLeast(450L))
+    }
+    return line.timeMs + targetDur
 }
 
 private val DANGLING_APOSTROPHE_END = Regex("""([A-Za-z])['’`´](?=\s|$|[,.!?;:])""")

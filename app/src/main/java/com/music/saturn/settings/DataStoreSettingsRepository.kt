@@ -32,6 +32,7 @@ class DataStoreSettingsRepository(
         val normalize = booleanPreferencesKey("normalize_volume")
         val autoplay = booleanPreferencesKey("autoplay_similar")
         val wifiOnly = booleanPreferencesKey("stream_on_wifi_only")
+        val preferVideoMode = booleanPreferencesKey("prefer_video_mode")
         val playbackSpeed = stringPreferencesKey("playback_speed")
         val cacheLimit = stringPreferencesKey("cache_limit")
     }
@@ -53,6 +54,7 @@ class DataStoreSettingsRepository(
                 normalizeVolume = prefs[Keys.normalize] ?: defaults.normalizeVolume,
                 autoplaySimilar = prefs[Keys.autoplay] ?: defaults.autoplaySimilar,
                 streamOnWifiOnly = prefs[Keys.wifiOnly] ?: defaults.streamOnWifiOnly,
+                preferVideoMode = prefs[Keys.preferVideoMode] ?: defaults.preferVideoMode,
                 playbackSpeed = prefs[Keys.playbackSpeed].toEnum(defaults.playbackSpeed),
                 cacheLimit = prefs[Keys.cacheLimit].toEnum(defaults.cacheLimit),
             )
@@ -104,6 +106,10 @@ class DataStoreSettingsRepository(
 
     override suspend fun setStreamOnWifiOnly(enabled: Boolean) {
         context.saturnDataStore.edit { it[Keys.wifiOnly] = enabled }
+    }
+
+    override suspend fun setPreferVideoMode(enabled: Boolean) {
+        context.saturnDataStore.edit { it[Keys.preferVideoMode] = enabled }
     }
 
     override suspend fun setPlaybackSpeed(speed: PlaybackSpeedOption) {

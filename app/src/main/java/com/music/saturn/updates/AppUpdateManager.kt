@@ -190,7 +190,11 @@ class AppUpdateManager(context: Context) {
         return UpdateUiState(lastCheckedAtMs = lastChecked)
     }
 
-    /** Non-blocking automatic startup check, rate-limited to once every 6 hours (always immediate in staging). */
+    /**
+     * Non-blocking automatic check on every app open / foreground return.
+     * Uses a short 60-second guard + conditional HTTP ETag (304 Not Modified) so updates
+     * appear right as soon as they're published on GitHub without burning rate limits.
+     */
     fun checkIfDue() {
         if (!isStagingEndpoint) {
             val last = prefs.getLong(KEY_LAST_CHECKED, 0L)
@@ -210,15 +214,45 @@ class AppUpdateManager(context: Context) {
             }
             val now = System.currentTimeMillis()
             try {
+                val cachedEtag = if (!manual) prefs.getString(KEY_LAST_ETAG, null) else null
                 val request = Request.Builder()
                     .url(activeReleaseApiUrl())
                     .header("Accept", "application/vnd.github+json")
                     .header("User-Agent", "Saturn-Android/${BuildConfig.VERSION_NAME}")
+                    .apply {
+                        if (!cachedEtag.isNullOrBlank()) {
+                            header("If-None-Match", cachedEtag)
+                        }
+                    }
                     .build()
 
                 val response = Http.transportClient.newCall(request).execute()
                 response.use { res ->
                     when (res.code) {
+                        304 -> {
+                            saveLastChecked(now)
+                            _state.update { cur ->
+                                val rel = cur.release
+                                val prompt = if (rel != null) {
+                                    computeShouldAutoPrompt(
+                                        kind = cur.kind,
+                                        releaseTag = rel.tagName,
+                                        dismissedTag = prefs.getString(KEY_DISMISSED_TAG, null),
+                                        snoozedTag = prefs.getString(KEY_SNOOZED_TAG, null),
+                                        snoozedUntilMs = prefs.getLong(KEY_SNOOZED_UNTIL_MS, 0L),
+                                        nowMs = now,
+                                    )
+                                } else {
+                                    cur.showStartupPrompt
+                                }
+                                cur.copy(
+                                    lastCheckedAtMs = now,
+                                    showStartupPrompt = prompt,
+                                    errorMessage = null,
+                                )
+                            }
+                            return@launch
+                        }
                         404 -> {
                             saveLastChecked(now)
                             _state.update {
@@ -257,6 +291,9 @@ class AppUpdateManager(context: Context) {
 
                     val body = res.body?.string().orEmpty()
                     val dto = json.decodeFromString<GitHubReleaseDto>(body)
+                    res.header("ETag")?.takeIf { it.isNotBlank() }?.let { etag ->
+                        prefs.edit().putString(KEY_LAST_ETAG, etag).apply()
+                    }
                     saveLastChecked(now)
 
                     if (dto.draft || dto.prerelease) {
@@ -692,10 +729,11 @@ class AppUpdateManager(context: Context) {
 
         internal fun resolveReleaseApiUrl(stagingOverride: String?): String =
             stagingOverride?.trim()?.takeIf { it.isNotEmpty() } ?: LATEST_RELEASE_API
-        private const val AUTO_CHECK_COOLDOWN_MS = 6L * 60 * 60 * 1000L
+        private const val AUTO_CHECK_COOLDOWN_MS = 60L * 1000L // 1 min guard + ETag 304
         private const val PREFS_NAME = "saturn_updates"
         private const val UPDATES_FOLDER = "updates"
         private const val KEY_LAST_CHECKED = "last_checked_at_ms"
+        private const val KEY_LAST_ETAG = "last_release_etag"
         private const val KEY_READY_APK_PATH = "ready_apk_path"
         private const val KEY_READY_APK_TAG = "ready_apk_tag"
         private const val KEY_READY_APK_SHA = "ready_apk_sha"

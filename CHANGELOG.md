@@ -2,6 +2,26 @@
 
 All notable changes to Saturn are documented in this file.
 
+## [1.0.4] — Cinematic Music Videos, Live Video Backdrop, Smart Lyrics Engine, Landscape Mode & Instant Auto-Updates
+
+### Added
+- **Rectangular Music Video Player & Persistent Queue Mode:** Videos render in their natural rectangular aspect ratio (`16:9` default, zero cropping/distortion) across Portrait and Landscape. Audio/Video preference persists across the entire queue and app restarts (`prefer_video_mode` in DataStore) via an Apple Music–inspired monochrome pill toggle.
+- **Official Music Video Matching & Graceful Artwork Fallback:** Uses `YtMusicRepository.resolveVideo()` (official pairing + `SearchFilter.VIDEOS` `TrackMatcher`) to find real Official Music Videos for album/Topic tracks, falling back smoothly to crisp album artwork (`No video · Playing audio`) when unavailable.
+- **Live Video-Reactive Full-Screen Background:** Samples the playing video frame (`32×18` reused bitmap every `800 ms`) to crossfade 3 drifting ambient color orbs across the entire player behind controls.
+- **Video Crossfade & Next-Track Preloading:** Crossfade now works smoothly in Video mode, and next-track preloading stays active during video playback (audio stream + opening bytes + video URL pre-resolution).
+- **Responsive Portrait & Landscape Layouts:** Apple Music–style two-pane Landscape Full Player (`42%` media/controls left pane, `58%` direct full-height lyrics right pane), centered `560.dp` MiniPlayer/capsule nav, and smooth `configChanges` rotation handling.
+- **Upgraded Audio & Output Sheet + Full Player Download Action:** Replaced `Info` with Apple Music's `AirPlay` / Audio Output icon showing live connected earbuds/Bluetooth/wired/speaker devices, hardware-synced volume slider & mute, system media output switcher, and stream diagnostics. Wired real `OfflineDownloadStore` **Download / Downloading % / Remove Download** into the Full Player `•••` menu.
+- **Lyric Video Studio Redesign & Animated Lyrics Backdrop:** One-line-at-a-time spotlight slide transitions, frosted **Glass** card theme, animated 3-orb background, studio editor controls, live clip preview scrubber/mute, auto-pause/resume, and pre-synced AAC audio alignment.
+- **Smart Lyrics Provider Engine (`SmartLyricsSelector`):** Completion-order racing, 0–1000 multi-factor scoring, adaptive circuit breaker, consensus bonus, keyless `LyricsOvh` fallback, and removal of 5 dead `LyricsPlus` mirrors.
+- **Instant On-Open Update Checker:** Checks GitHub Releases on every app open / foreground return (`ON_START`, `60s` guard + `ETag` `304 Not Modified`) and shows the update dialog immediately when a newer stable release is published.
+
+### Fixed
+- Reset `ChunkedDataSource.closed`, `chunkOpen`, and `chunkRemaining` inside `open(dataSpec)` (fixing `InterruptedIOException: DataSource closed` rebuffer loops during video playback & seeks).
+- Added post-`STATE_READY` exact-timestamp resume verification on Song ↔ Video switches and fixed `play()` restarting at `0:00` after a playback error.
+- Removed top drag handle pill line above the Audio/Video toggle in Full Screen Player.
+- Fixed Light Mode white-on-white contrast in Full Player sheets (`Audio & Output`, `•••`, `Sleep Timer`, `Comments`, `Save to Playlist`).
+- Fixed Hindi/Indic "tukde" rendering cuts and upgraded lyrics sweep to a 5-stop cubic smoothstep `BlendMode.DstIn` mask.
+
 ## [1.0.3] — Silky Lyrics Engine, 9:16 Video Lyric Cards, Offline Downloads & Now Playing Widget
 
 ### Added

@@ -55,14 +55,19 @@ enum class LyricsSource(
         detail = "Apple Music timings, word by word",
         wordSynced = true,
     ),
+    LYRICS_PLUS(
+        label = "LyricsPlus",
+        detail = "Syllable by syllable, Apple + QQ aggregator",
+        wordSynced = true,
+    ),
+    UNISON(
+        label = "Unison",
+        detail = "Fastest community word-synced database",
+        wordSynced = true,
+    ),
     BETTER_LYRICS_PORTATO(
         label = "BetterLyrics Portato",
         detail = "QQ Music karaoke timings through BetterLyrics",
-        wordSynced = true,
-    ),
-    LYRICS_PLUS(
-        label = "LyricsPlus",
-        detail = "Syllable by syllable, on community mirrors",
         wordSynced = true,
     ),
     SIMP_MUSIC(
@@ -71,19 +76,24 @@ enum class LyricsSource(
         wordSynced = true,
         hidden = true,
     ),
-    UNISON(
-        label = "Unison",
-        detail = "Contributed by listeners, so it has what nobody licensed",
-        wordSynced = true,
+    YOUTUBE_MUSIC(
+        label = "YouTube Music",
+        detail = "Timed lyrics from the playing video's Lyrics tab",
+        wordSynced = false,
+    ),
+    LRCLIB(
+        label = "LRCLIB",
+        detail = "Whole lines, massive Hindi & English catalogue",
+        wordSynced = false,
+    ),
+    KUGOU(
+        label = "KuGou",
+        detail = "Whole lines, strong outside the English catalogue",
+        wordSynced = false,
     ),
     YOUTUBE_TRANSCRIPT(
         label = "YouTube captions",
         detail = "Timed captions matched to the exact playing video",
-        wordSynced = false,
-    ),
-    YOUTUBE_MUSIC(
-        label = "YouTube Music",
-        detail = "Timed lyrics from the playing video's Lyrics tab",
         wordSynced = false,
     ),
     MEGALOBIZ(
@@ -92,14 +102,9 @@ enum class LyricsSource(
         wordSynced = false,
         hidden = true,
     ),
-    KUGOU(
-        label = "KuGou",
-        detail = "Whole lines, strong outside the English catalogue",
-        wordSynced = false,
-    ),
-    LRCLIB(
-        label = "LRCLIB",
-        detail = "Whole lines only, and always up",
+    LYRICS_OVH(
+        label = "Lyrics.ovh",
+        detail = "Fast keyless plain-text fallback",
         wordSynced = false,
     ),
     GENIUS(

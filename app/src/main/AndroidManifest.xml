@@ -28,6 +28,7 @@
         android:theme="@style/Theme.Saturn">
         <activity
             android:name=".MainActivity"
+            android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|keyboardHidden"
             android:exported="true"
             android:label="@string/app_name"
             android:theme="@style/Theme.Saturn"
@@ -56,6 +57,7 @@
 
         <activity
             android:name=".ui.replay.ReplayActivity"
+            android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|keyboardHidden"
             android:exported="false"
             android:label="Your Replay"
             android:theme="@style/Theme.Saturn" />

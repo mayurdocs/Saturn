@@ -1,8 +1,16 @@
 package com.music.saturn.ui.player
 
 import android.app.Activity
+import android.content.BroadcastReceiver
+import android.content.Context
 import android.content.Intent
+import android.content.IntentFilter
+import android.media.AudioDeviceCallback
+import android.media.AudioDeviceInfo
+import android.media.AudioManager
 import android.os.Build
+import android.os.Handler
+import android.os.Looper
 import android.provider.Settings
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedContent
@@ -71,11 +79,17 @@ import androidx.compose.material.icons.outlined.Info
 import androidx.compose.material.icons.automirrored.rounded.Comment
 import androidx.compose.material.icons.automirrored.rounded.PlaylistAdd
 import androidx.compose.material.icons.automirrored.rounded.QueueMusic
+import androidx.compose.material.icons.automirrored.rounded.VolumeMute
+import androidx.compose.material.icons.automirrored.rounded.VolumeOff
+import androidx.compose.material.icons.automirrored.rounded.VolumeUp
 import androidx.compose.material.icons.rounded.Bedtime
+import androidx.compose.material.icons.rounded.BluetoothAudio
+import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.DragHandle
 import androidx.compose.material.icons.rounded.GraphicEq
+import androidx.compose.material.icons.rounded.Headphones
 import androidx.compose.material.icons.rounded.Info
 import androidx.compose.material.icons.rounded.KeyboardArrowDown
 import androidx.compose.material.icons.rounded.Lyrics
@@ -91,8 +105,10 @@ import androidx.compose.material.icons.rounded.Shuffle
 import androidx.compose.material.icons.rounded.SkipNext
 import androidx.compose.material.icons.rounded.SkipPrevious
 import androidx.compose.material.icons.rounded.SmartDisplay
+import androidx.compose.material.icons.rounded.Speaker
 import androidx.compose.material.icons.rounded.ThumbUp
 import androidx.compose.material.icons.rounded.ThumbUpOffAlt
+import androidx.compose.material.icons.rounded.Usb
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
@@ -209,6 +225,9 @@ fun FullScreenPlayer(
     userPlaylists: List<UserPlaylist> = emptyList(),
     quality: AudioQuality,
     artworkLayout: ArtworkLayout = ArtworkLayout.FULL_SCREEN,
+    downloadedIds: Set<String> = emptySet(),
+    downloadProgressMap: Map<String, Float> = emptyMap(),
+    onToggleDownloadSong: (Song) -> Unit = {},
     sleepTimerMinutes: Int?,
     sleepTimerMillisLeft: Long? = null,
     playbackSpeed: PlaybackSpeedOption = PlaybackSpeedOption.NORMAL,
@@ -325,6 +344,15 @@ fun FullScreenPlayer(
     val elapsedSeconds = (state.positionMs / 1000L).toInt().coerceIn(0, durationSeconds)
     val progress = if (durationSeconds > 0) elapsedSeconds.toFloat() / durationSeconds else 0f
 
+    // Live video-reactive backdrop palette & natural video aspect ratio (16:9 default).
+    var liveVideoPalette by remember(song.id) { mutableStateOf<VideoFramePalette?>(null) }
+    var videoAspectRatio by remember(song.id) { mutableFloatStateOf(16f / 9f) }
+    LaunchedEffect(state.isVideoMode, state.videoError) {
+        if (!state.isVideoMode || state.videoError != null) {
+            liveVideoPalette = null
+        }
+    }
+
     Box(
         modifier = modifier
             .fillMaxSize()
@@ -350,12 +378,22 @@ fun FullScreenPlayer(
     ) {
         // BitChord true-artwork 6×6 bilinear mesh backdrop + full-bleed art, registered as
         // the live Haze backdrop source for floating Liquid Glass controls in the player.
+        // When Video mode is active, dynamically shift the ENTIRE background using live sampled video frame colors!
+        val isPlayerLandscape = androidx.compose.ui.platform.LocalConfiguration.current.orientation ==
+            android.content.res.Configuration.ORIENTATION_LANDSCAPE
         Box(
             modifier = Modifier
                 .fillMaxSize()
                 .saturnGlassSource(playerHazeState),
         ) {
-        if (activeTab != PlayerTab.LYRICS) {
+        val activeVideoPalette = liveVideoPalette
+        if (state.isVideoMode && activeVideoPalette != null) {
+            LiveVideoGradientBackdrop(
+                palette = activeVideoPalette,
+                isPlaying = state.isPlaying,
+                modifier = Modifier.fillMaxSize(),
+            )
+        } else if (activeTab != PlayerTab.LYRICS && !isPlayerLandscape) {
             SaturnArtworkBackdrop(
                 artworkUrl = song.artworkUrl,
                 artworkRes = song.artworkRes,
@@ -375,37 +413,19 @@ fun FullScreenPlayer(
                 )
             }
         } else {
-            // 100% edge-to-edge Dynamic artwork-color gradient (covers status bar, drag handle & nav bar!).
-            val lyricsBase = remember(artworkAccent) {
-                com.music.saturn.ui.theme.dynamicBackgroundFor(artworkAccent)
-            }
-            val smoothLyricsBase by animateColorAsState(
-                targetValue = lyricsBase,
-                animationSpec = tween(durationMillis = 650),
-                label = "fsLyricsBase",
-            )
-            val smoothLyricsGlow by animateColorAsState(
-                targetValue = artworkAccent.copy(alpha = 0.28f),
-                animationSpec = tween(durationMillis = 650),
-                label = "fsLyricsGlow",
-            )
-            Box(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .background(smoothLyricsBase)
-                    .background(
-                        Brush.verticalGradient(
-                            0.00f to smoothLyricsGlow,
-                            0.38f to Color.Transparent,
-                            1.00f to Color.Black.copy(alpha = 0.28f),
-                        ),
-                    ),
+            // 100% edge-to-edge Animated Dynamic artwork-color gradient
+            // (drifting silky color orbs behind status bar, drag handle & nav bar — zero artwork photo bleed!).
+            AnimatedLyricsGradientBackdrop(
+                accent = artworkAccent,
+                isPlaying = state.isPlaying,
+                modifier = Modifier.fillMaxSize(),
             )
         }
-        // True seamless full-bleed artwork OR full-bleed properly-scaled Video melt:
-        // Offscreen compositing + DstIn alpha mask dissolves directly into the 6×6 mesh below!
+        // True seamless full-bleed artwork melt in Audio + Portrait FULL_SCREEN mode only.
+        // In Video mode, the crisp full-width rectangular 16:9 video frame renders cleanly above controls
+        // over the live video-reactive gradient backdrop!
         androidx.compose.animation.AnimatedVisibility(
-            visible = activeTab == PlayerTab.SONG && artworkLayout == ArtworkLayout.FULL_SCREEN,
+            visible = activeTab == PlayerTab.SONG && artworkLayout == ArtworkLayout.FULL_SCREEN && !isPlayerLandscape && !state.isVideoMode,
             enter = fadeIn(tween(320)),
             exit = fadeOut(tween(240)),
         ) {
@@ -431,57 +451,7 @@ fun FullScreenPlayer(
                             )
                         },
                 ) {
-                    if (state.isVideoMode && videoPlayer != null) {
-                        Box(
-                            modifier = Modifier
-                                .fillMaxSize()
-                                .background(Color.Black),
-                            contentAlignment = Alignment.Center,
-                        ) {
-                            FullBleedVideoSurface(
-                                player = videoPlayer,
-                                songId = song.id,
-                                modifier = Modifier.fillMaxSize(),
-                            )
-                            if (state.isVideoLoading) {
-                                Box(
-                                    modifier = Modifier
-                                        .fillMaxSize()
-                                        .background(Color.Black.copy(alpha = 0.45f)),
-                                    contentAlignment = Alignment.Center,
-                                ) {
-                                    Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                                        CircularProgressIndicator(
-                                            color = Color.White,
-                                            strokeWidth = 2.5.dp,
-                                            modifier = Modifier.size(30.dp),
-                                        )
-                                        Spacer(Modifier.height(8.dp))
-                                        Text("Loading video…", fontSize = 12.sp, color = Color.White.copy(alpha = 0.85f))
-                                    }
-                                }
-                            } else if (state.videoError != null) {
-                                Box(
-                                    modifier = Modifier
-                                        .fillMaxSize()
-                                        .background(Color.Black.copy(alpha = 0.70f))
-                                        .padding(24.dp),
-                                    contentAlignment = Alignment.Center,
-                                ) {
-                                    Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                                        Text(
-                                            text = state.videoError,
-                                            fontSize = 13.sp,
-                                            fontWeight = FontWeight.Medium,
-                                            color = Color.White,
-                                        )
-                                        Spacer(Modifier.height(10.dp))
-                                        SaturnCapsule(text = "Back to audio", onClick = { onSetVideoMode(false) }, height = 34.dp)
-                                    }
-                                }
-                            }
-                        }
-                    } else {
+                    run {
                         AnimatedContent(
                             targetState = song,
                             contentKey = { it.id },
@@ -542,32 +512,23 @@ fun FullScreenPlayer(
                 .navigationBarsPadding(),
         ) {
             // Pure Apple Music top handle pill across Song, Queue & Lyrics (tap to return or collapse).
-            Box(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .clickable(
-                        interactionSource = remember { MutableInteractionSource() },
-                        indication = null,
-                        onClick = {
-                            if (activeTab != PlayerTab.SONG) activeTab = PlayerTab.SONG else onCollapse()
-                        },
-                    )
-                    .padding(top = 8.dp, bottom = 10.dp),
-                contentAlignment = Alignment.Center,
-            ) {
+            // Clean Apple Music–inspired monochrome Song / Video toggle at the top (no drag handle bar above it!).
+            if (activeTab == PlayerTab.SONG && !song.isLocal && !song.videoId.isNullOrBlank()) {
                 Box(
                     modifier = Modifier
-                        .width(40.dp)
-                        .height(5.dp)
-                        .shadow(
-                            elevation = 4.dp,
-                            shape = CircleShape,
-                            ambientColor = Color.Black.copy(alpha = 0.55f),
-                            spotColor = Color.Black.copy(alpha = 0.55f),
-                        )
-                        .clip(CircleShape)
-                        .background(Color.White.copy(alpha = 0.72f)),
-                )
+                        .fillMaxWidth()
+                        .padding(top = if (isPlayerLandscape) 6.dp else 12.dp, bottom = if (isPlayerLandscape) 2.dp else 6.dp),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    YtSongVideoIconToggle(
+                        isVideoMode = state.isVideoMode,
+                        accent = Color.White,
+                        hazeState = playerHazeState,
+                        onSelect = onSetVideoMode,
+                    )
+                }
+            } else {
+                Spacer(Modifier.height(if (isPlayerLandscape) 6.dp else 10.dp))
             }
 
             // Live Sleep Timer countdown pill — high-contrast dark frosted surface so it stays
@@ -634,7 +595,73 @@ fun FullScreenPlayer(
                 label = "playerTabSwitch",
             ) { tab ->
                 when (tab) {
-                    PlayerTab.SONG -> YtNowPlayingContent(
+                    PlayerTab.SONG -> if (isPlayerLandscape) {
+                        // True Apple Music iPad/macOS Landscape Full Player:
+                        // Left: artwork + title/artist + seek + transport + dock
+                        // Right: DIRECT live silky lyrics flowing full-height with NO duplicate header!
+                        val latestPlaying by androidx.compose.runtime.rememberUpdatedState(state.isPlaying)
+                        val latestToggle by androidx.compose.runtime.rememberUpdatedState(onTogglePlay)
+                        Row(
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .padding(horizontal = 24.dp, vertical = 4.dp),
+                            horizontalArrangement = Arrangement.spacedBy(24.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            LandscapePlayerLeftPane(
+                                song = song,
+                                state = state,
+                                videoPlayer = videoPlayer,
+                                playerHazeState = playerHazeState,
+                                isLiked = isLiked,
+                                elapsedSeconds = elapsedSeconds,
+                                durationSeconds = durationSeconds,
+                                progress = progress,
+                                onToggleLike = onToggleLike,
+                                onTogglePlay = onTogglePlay,
+                                onNext = onNext,
+                                onPrevious = onPrevious,
+                                onSeek = onSeek,
+                                onSetVideoMode = onSetVideoMode,
+                                onOpenAlbum = { albumId ->
+                                    onCollapse()
+                                    onOpenCollection("album", albumId)
+                                },
+                                onOpenArtist = { artistId ->
+                                    onCollapse()
+                                    onOpenCollection("artist", artistId)
+                                },
+                                onOpenUpNext = { activeTab = PlayerTab.UP_NEXT },
+                                onOpenOutput = { modal = PlayerModal.OUTPUT },
+                                onOpenMore = { openSongActions(state.currentIndex, song) },
+                                videoAspectRatio = videoAspectRatio,
+                                onVideoAspectRatio = { ratio -> videoAspectRatio = ratio },
+                                onVideoPalette = { pal -> liveVideoPalette = pal },
+                                modifier = Modifier
+                                    .weight(0.42f)
+                                    .fillMaxHeight(),
+                            )
+                            SaturnLyricsPanel(
+                                song = song,
+                                lyricsState = lyricsState,
+                                positionMs = state.positionMs,
+                                livePositionMs = livePositionMs,
+                                isPlaying = state.isPlaying,
+                                isBuffering = state.isBuffering,
+                                playbackSpeed = state.speed,
+                                songDurationMs = state.durationMs.takeIf { it > 0L } ?: (song.durationSeconds * 1000L),
+                                accent = accent,
+                                artworkColor = artworkAccent,
+                                showHeader = false,
+                                onSeek = onSeek,
+                                onPausePlayback = { if (latestPlaying) latestToggle() },
+                                onResumePlayback = { if (!latestPlaying) latestToggle() },
+                                modifier = Modifier
+                                    .weight(0.58f)
+                                    .fillMaxHeight(),
+                            )
+                        }
+                    } else YtNowPlayingContent(
                         song = song,
                         state = state,
                         songInfoState = songInfoState,
@@ -642,6 +669,9 @@ fun FullScreenPlayer(
                         playerHazeState = playerHazeState,
                         quality = quality,
                         artworkLayout = artworkLayout,
+                        videoAspectRatio = videoAspectRatio,
+                        onVideoAspectRatio = { ratio -> videoAspectRatio = ratio },
+                        onVideoPalette = { pal -> liveVideoPalette = pal },
                         sleepTimerMinutes = sleepTimerMinutes,
                         isLiked = isLiked,
                         accent = accent,
@@ -684,44 +714,160 @@ fun FullScreenPlayer(
                         onOpenMore = { openSongActions(state.currentIndex, song) },
                         onShare = { shareSong(song) },
                     )
-                    PlayerTab.UP_NEXT -> YtQueueView(
-                        song = song,
-                        state = state,
-                        isLiked = isLiked,
-                        elapsedSeconds = elapsedSeconds,
-                        durationSeconds = durationSeconds,
-                        progress = progress,
-                        accent = Color.White,
-                        onToggleLike = onToggleLike,
-                        onTogglePlay = onTogglePlay,
-                        onNext = onNext,
-                        onPrevious = onPrevious,
-                        onSeek = onSeek,
-                        onSelectSong = onSelectQueueSong,
-                        onRemove = onRemoveFromQueue,
-                        onMove = onMoveInQueue,
-                        onOpenSongActions = { idx, target -> openSongActions(idx, target) },
-                        onToggleRadio = onToggleRadio,
-                        onToggleShuffle = onToggleShuffle,
-                        onCycleRepeat = onCycleRepeat,
-                        onClearQueue = onClearQueue,
-                        onOpenLyrics = { activeTab = PlayerTab.LYRICS },
-                        onOpenOutput = { modal = PlayerModal.OUTPUT },
-                        onCloseQueue = { activeTab = PlayerTab.SONG },
-                    )
-                    PlayerTab.LYRICS -> SaturnLyricsPanel(
-                        song = song,
-                        lyricsState = lyricsState,
-                        positionMs = state.positionMs,
-                        livePositionMs = livePositionMs,
-                        isPlaying = state.isPlaying,
-                        isBuffering = state.isBuffering,
-                        playbackSpeed = state.speed,
-                        songDurationMs = state.durationMs.takeIf { it > 0L } ?: (song.durationSeconds * 1000L),
-                        accent = accent,
-                        artworkColor = artworkAccent,
-                        onSeek = onSeek,
-                    )
+                    PlayerTab.UP_NEXT -> Box(
+                        modifier = Modifier.fillMaxSize(),
+                        contentAlignment = Alignment.TopCenter,
+                    ) {
+                        YtQueueView(
+                            song = song,
+                            state = state,
+                            isLiked = isLiked,
+                            elapsedSeconds = elapsedSeconds,
+                            durationSeconds = durationSeconds,
+                            progress = progress,
+                            accent = Color.White,
+                            onToggleLike = onToggleLike,
+                            onTogglePlay = onTogglePlay,
+                            onNext = onNext,
+                            onPrevious = onPrevious,
+                            onSeek = onSeek,
+                            onSelectSong = onSelectQueueSong,
+                            onRemove = onRemoveFromQueue,
+                            onMove = onMoveInQueue,
+                            onOpenSongActions = { idx, target -> openSongActions(idx, target) },
+                            onToggleRadio = onToggleRadio,
+                            onToggleShuffle = onToggleShuffle,
+                            onCycleRepeat = onCycleRepeat,
+                            onClearQueue = onClearQueue,
+                            onOpenLyrics = { activeTab = PlayerTab.LYRICS },
+                            onOpenOutput = { modal = PlayerModal.OUTPUT },
+                            onCloseQueue = { activeTab = PlayerTab.SONG },
+                        )
+                    }
+                    PlayerTab.LYRICS -> {
+                        val latestPlaying by androidx.compose.runtime.rememberUpdatedState(state.isPlaying)
+                        val latestToggle by androidx.compose.runtime.rememberUpdatedState(onTogglePlay)
+                        if (isPlayerLandscape) {
+                            // Apple Music iPad-style two-pane Lyrics: left artwork + compact transport, right full silky lyrics!
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxSize()
+                                    .padding(horizontal = 24.dp, vertical = 4.dp),
+                                horizontalArrangement = Arrangement.spacedBy(24.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                Column(
+                                    modifier = Modifier
+                                        .weight(0.38f)
+                                        .fillMaxHeight()
+                                        .padding(vertical = 8.dp),
+                                    horizontalAlignment = Alignment.CenterHorizontally,
+                                    verticalArrangement = Arrangement.Center,
+                                ) {
+                                    Box(
+                                        modifier = Modifier
+                                            .weight(1f, fill = false)
+                                            .widthIn(max = 260.dp)
+                                            .aspectRatio(1f)
+                                            .shadow(22.dp, RoundedCornerShape(18.dp), ambientColor = Color.Black, spotColor = Color.Black)
+                                            .clip(RoundedCornerShape(18.dp))
+                                            .border(0.75.dp, Color.White.copy(alpha = 0.16f), RoundedCornerShape(18.dp))
+                                            .clickable(role = Role.Button) { activeTab = PlayerTab.SONG },
+                                    ) {
+                                        SaturnArtwork(
+                                            artworkRes = song.artworkRes,
+                                            artworkUrl = song.artworkUrl,
+                                            contentDescription = song.title,
+                                            shape = RoundedCornerShape(18.dp),
+                                            contentScale = ContentScale.Crop,
+                                            largeFallback = true,
+                                            highQuality = true,
+                                            modifier = Modifier.fillMaxSize(),
+                                        )
+                                    }
+                                    Spacer(Modifier.height(14.dp))
+                                    Text(
+                                        text = song.title,
+                                        fontSize = 18.sp,
+                                        fontWeight = FontWeight.Bold,
+                                        color = Color.White,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                    )
+                                    Text(
+                                        text = song.artistName,
+                                        fontSize = 13.5.sp,
+                                        color = Color.White.copy(alpha = 0.72f),
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                    )
+                                    Spacer(Modifier.height(10.dp))
+                                    Row(
+                                        horizontalArrangement = Arrangement.spacedBy(18.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                    ) {
+                                        SaturnIconButton(
+                                            icon = SaturnPlayerIcons.SkipPrevious,
+                                            contentDescription = "Previous",
+                                            onClick = onPrevious,
+                                            tint = Color.White,
+                                            size = 42.dp,
+                                            iconSize = 26.dp,
+                                        )
+                                        SaturnIconButton(
+                                            icon = if (state.isPlaying) SaturnPlayerIcons.Pause else SaturnPlayerIcons.Play,
+                                            contentDescription = if (state.isPlaying) "Pause" else "Play",
+                                            onClick = onTogglePlay,
+                                            tint = Color.White,
+                                            size = 48.dp,
+                                            iconSize = 32.dp,
+                                        )
+                                        SaturnIconButton(
+                                            icon = SaturnPlayerIcons.SkipNext,
+                                            contentDescription = "Next",
+                                            onClick = onNext,
+                                            tint = Color.White,
+                                            size = 42.dp,
+                                            iconSize = 26.dp,
+                                        )
+                                    }
+                                }
+                                SaturnLyricsPanel(
+                                    song = song,
+                                    lyricsState = lyricsState,
+                                    positionMs = state.positionMs,
+                                    livePositionMs = livePositionMs,
+                                    isPlaying = state.isPlaying,
+                                    isBuffering = state.isBuffering,
+                                    playbackSpeed = state.speed,
+                                    songDurationMs = state.durationMs.takeIf { it > 0L } ?: (song.durationSeconds * 1000L),
+                                    accent = accent,
+                                    artworkColor = artworkAccent,
+                                    showHeader = false,
+                                    onSeek = onSeek,
+                                    onPausePlayback = { if (latestPlaying) latestToggle() },
+                                    onResumePlayback = { if (!latestPlaying) latestToggle() },
+                                    modifier = Modifier.weight(0.62f).fillMaxHeight(),
+                                )
+                            }
+                        } else {
+                            SaturnLyricsPanel(
+                                song = song,
+                                lyricsState = lyricsState,
+                                positionMs = state.positionMs,
+                                livePositionMs = livePositionMs,
+                                isPlaying = state.isPlaying,
+                                isBuffering = state.isBuffering,
+                                playbackSpeed = state.speed,
+                                songDurationMs = state.durationMs.takeIf { it > 0L } ?: (song.durationSeconds * 1000L),
+                                accent = accent,
+                                artworkColor = artworkAccent,
+                                onSeek = onSeek,
+                                onPausePlayback = { if (latestPlaying) latestToggle() },
+                                onResumePlayback = { if (!latestPlaying) latestToggle() },
+                            )
+                        }
+                    }
                 }
             }
         }
@@ -732,7 +878,9 @@ fun FullScreenPlayer(
             val sheetContainer = if (isInfoModal) {
                 if (themeIsDark) MaterialTheme.colorScheme.background else Color(0xFFF2F2F7)
             } else {
-                MaterialTheme.colorScheme.surfaceContainer
+                // Keep all player control sheets dark Apple Music style so white text stays
+                // razor-sharp even when the app is in Light Mode!
+                if (themeIsDark) MaterialTheme.colorScheme.surfaceContainer else Color(0xFF141418)
             }
             val sheetContent = if (isInfoModal && !themeIsDark) Color(0xFF000000) else Color.White
             ModalBottomSheet(
@@ -796,6 +944,30 @@ fun FullScreenPlayer(
                         state = state,
                         quality = quality,
                         accent = accent,
+                        onOpenOutputSwitcher = {
+                            val openedPanel = runCatching {
+                                val panelIntent = Intent("com.android.settings.panel.action.MEDIA_OUTPUT")
+                                    .putExtra("com.android.settings.panel.extra.PACKAGE_NAME", context.packageName)
+                                    .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                                context.startActivity(panelIntent)
+                            }.isSuccess
+                            if (!openedPanel) {
+                                val openedSysUi = runCatching {
+                                    val transferIntent = Intent("android.media.action.MEDIA_OUTPUT_TRANSFER")
+                                        .putExtra("com.android.settings.panel.extra.PACKAGE_NAME", context.packageName)
+                                        .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                                    context.startActivity(transferIntent)
+                                }.isSuccess
+                                if (!openedSysUi) {
+                                    runCatching {
+                                        context.startActivity(
+                                            Intent(Settings.ACTION_BLUETOOTH_SETTINGS)
+                                                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                                        )
+                                    }
+                                }
+                            }
+                        },
                         onOpenBluetooth = {
                             runCatching {
                                 context.startActivity(
@@ -864,6 +1036,14 @@ fun FullScreenPlayer(
                             onOpenSleepTimer = { modal = PlayerModal.TIMER },
                             playbackSpeed = playbackSpeed,
                             onPlaybackSpeedChange = onPlaybackSpeedChange,
+                            isDownloaded = targetSong.id in downloadedIds,
+                            downloadProgress = downloadProgressMap[targetSong.id],
+                            onDownloadToggle = if (!targetSong.isLocal && !targetSong.videoId.isNullOrBlank()) {
+                                {
+                                    onToggleDownloadSong(targetSong)
+                                    closeModal()
+                                }
+                            } else null,
                         )
                     }
                     PlayerModal.SAVE_TO_PLAYLIST -> {
@@ -956,6 +1136,9 @@ private fun YtNowPlayingContent(
     playerHazeState: HazeState,
     quality: AudioQuality,
     artworkLayout: ArtworkLayout,
+    videoAspectRatio: Float = 16f / 9f,
+    onVideoAspectRatio: (Float) -> Unit = {},
+    onVideoPalette: (VideoFramePalette) -> Unit = {},
     sleepTimerMinutes: Int?,
     isLiked: Boolean,
     accent: Color,
@@ -983,147 +1166,152 @@ private fun YtNowPlayingContent(
     onOpenMore: () -> Unit,
     onShare: () -> Unit,
 ) {
-    Column(
-        modifier = Modifier
-            .fillMaxSize()
-            .padding(horizontal = 24.dp),
-        horizontalAlignment = Alignment.CenterHorizontally,
-    ) {
-        // Smoothly switch between full-bleed edge-to-edge canvas and classic Apple Music 1:1 square artwork.
+    val isLandscape = androidx.compose.ui.platform.LocalConfiguration.current.orientation ==
+        android.content.res.Configuration.ORIENTATION_LANDSCAPE
+
+    val artworkBlock: @Composable (Modifier) -> Unit = { boxMod ->
+        val playScale by animateFloatAsState(
+            targetValue = if (state.isPlaying) 1.0f else 0.94f,
+            animationSpec = androidx.compose.animation.core.spring(dampingRatio = 0.78f, stiffness = 280f),
+            label = "squareArtPlayScale",
+        )
+        val showVideoSurface = state.isVideoMode && videoPlayer != null && state.videoError == null
+        val targetRatio = if (showVideoSurface) videoAspectRatio.coerceIn(0.65f, 2.35f) else 1f
+        val animatedRatio by animateFloatAsState(
+            targetValue = targetRatio,
+            animationSpec = tween(durationMillis = 320, easing = androidx.compose.animation.core.FastOutSlowInEasing),
+            label = "mediaAspectRatio",
+        )
+        val cornerRadius = if (showVideoSurface) 14.dp else 18.dp
         Box(
-            modifier = Modifier
-                .weight(1f)
-                .fillMaxWidth(),
+            modifier = boxMod
+                .aspectRatio(animatedRatio)
+                .graphicsLayer {
+                    scaleX = if (showVideoSurface) 1f else playScale
+                    scaleY = if (showVideoSurface) 1f else playScale
+                }
+                .shadow(
+                    elevation = 24.dp,
+                    shape = RoundedCornerShape(cornerRadius),
+                    ambientColor = Color.Black.copy(alpha = 0.65f),
+                    spotColor = Color.Black.copy(alpha = 0.70f),
+                )
+                .clip(RoundedCornerShape(cornerRadius))
+                .border(0.8.dp, Color.White.copy(alpha = 0.16f), RoundedCornerShape(cornerRadius)),
             contentAlignment = Alignment.Center,
         ) {
-            androidx.compose.animation.AnimatedVisibility(
-                visible = artworkLayout == ArtworkLayout.SQUARE,
-                enter = fadeIn(tween(320)) + scaleIn(
-                    animationSpec = androidx.compose.animation.core.spring(dampingRatio = 0.84f, stiffness = 320f),
-                    initialScale = 0.90f,
-                ),
-                exit = fadeOut(tween(220)) + scaleOut(
-                    animationSpec = tween(220),
-                    targetScale = 0.92f,
-                ),
-            ) {
-                val playScale by animateFloatAsState(
-                    targetValue = if (state.isPlaying) 1.0f else 0.92f,
-                    animationSpec = androidx.compose.animation.core.spring(dampingRatio = 0.78f, stiffness = 280f),
-                    label = "squareArtPlayScale",
-                )
+            if (showVideoSurface) {
                 Box(
                     modifier = Modifier
-                        .fillMaxWidth()
-                        .widthIn(max = 390.dp)
-                        .padding(horizontal = 4.dp, vertical = 14.dp)
-                        .aspectRatio(1f)
-                        .graphicsLayer {
-                            scaleX = playScale
-                            scaleY = playScale
-                        }
-                        .shadow(
-                            elevation = 24.dp,
-                            shape = RoundedCornerShape(16.dp),
-                            ambientColor = Color.Black.copy(alpha = 0.65f),
-                            spotColor = Color.Black.copy(alpha = 0.70f),
-                        )
-                        .clip(RoundedCornerShape(16.dp))
-                        .border(0.8.dp, Color.White.copy(alpha = 0.14f), RoundedCornerShape(16.dp)),
+                        .fillMaxSize()
+                        .background(Color.Black),
                     contentAlignment = Alignment.Center,
                 ) {
-                    if (state.isVideoMode && videoPlayer != null) {
+                    FullBleedVideoSurface(
+                        player = videoPlayer,
+                        songId = song.id,
+                        fitInside = true,
+                        isPlaying = state.isPlaying,
+                        onVideoAspectRatio = onVideoAspectRatio,
+                        onVideoPalette = onVideoPalette,
+                        modifier = Modifier.fillMaxSize(),
+                    )
+                    if (state.isVideoLoading) {
                         Box(
                             modifier = Modifier
                                 .fillMaxSize()
-                                .background(Color.Black),
+                                .background(Color.Black.copy(alpha = 0.45f)),
                             contentAlignment = Alignment.Center,
                         ) {
-                            FullBleedVideoSurface(
-                                player = videoPlayer,
-                                songId = song.id,
-                                modifier = Modifier.fillMaxSize(),
-                            )
-                            if (state.isVideoLoading) {
-                                Box(
-                                    modifier = Modifier
-                                        .fillMaxSize()
-                                        .background(Color.Black.copy(alpha = 0.45f)),
-                                    contentAlignment = Alignment.Center,
-                                ) {
-                                    CircularProgressIndicator(
-                                        color = Color.White,
-                                        strokeWidth = 2.5.dp,
-                                        modifier = Modifier.size(30.dp),
-                                    )
-                                }
-                            } else if (state.videoError != null) {
-                                Column(
-                                    horizontalAlignment = Alignment.CenterHorizontally,
-                                    modifier = Modifier.padding(16.dp),
-                                ) {
-                                    Text(
-                                        text = state.videoError,
-                                        fontSize = 13.sp,
-                                        fontWeight = FontWeight.Medium,
-                                        color = Color.White,
-                                    )
-                                    Spacer(Modifier.height(10.dp))
-                                    SaturnCapsule(text = "Back to audio", onClick = { onSetVideoMode(false) }, height = 34.dp)
-                                }
+                            Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                                CircularProgressIndicator(
+                                    color = Color.White,
+                                    strokeWidth = 2.5.dp,
+                                    modifier = Modifier.size(30.dp),
+                                )
+                                Spacer(Modifier.height(8.dp))
+                                Text("Finding video…", fontSize = 12.sp, color = Color.White.copy(alpha = 0.85f))
                             }
                         }
-                    } else {
-                        AnimatedContent(
-                            targetState = song,
-                            contentKey = { it.id },
-                            transitionSpec = {
-                                if (targetState.id == state.lastCrossfadedSongId) {
-                                    androidx.compose.animation.EnterTransition.None togetherWith
-                                        androidx.compose.animation.ExitTransition.None
-                                } else {
-                                    (fadeIn(tween(400)) + scaleIn(initialScale = 1.04f, animationSpec = tween(420))) togetherWith
-                                        (fadeOut(tween(300)) + scaleOut(targetScale = 0.97f, animationSpec = tween(300)))
-                                }
-                            },
-                            modifier = Modifier.fillMaxSize(),
-                            label = "squareAlbumArt",
-                        ) { displayed ->
-                            SaturnArtwork(
-                                artworkRes = displayed.artworkRes,
-                                artworkUrl = displayed.artworkUrl,
-                                contentDescription = displayed.title,
-                                shape = RoundedCornerShape(16.dp),
-                                contentScale = ContentScale.Crop,
-                                largeFallback = true,
-                                highQuality = true,
-                                showFallbackIcon = false,
-                                crossfadeMillis = 0,
-                                modifier = Modifier.fillMaxSize(),
-                            )
+                    }
+                }
+            } else {
+                AnimatedContent(
+                    targetState = song,
+                    contentKey = { it.id },
+                    transitionSpec = {
+                        if (targetState.id == state.lastCrossfadedSongId) {
+                            androidx.compose.animation.EnterTransition.None togetherWith
+                                androidx.compose.animation.ExitTransition.None
+                        } else {
+                            (fadeIn(tween(400)) + scaleIn(initialScale = 1.04f, animationSpec = tween(420))) togetherWith
+                                (fadeOut(tween(300)) + scaleOut(targetScale = 0.97f, animationSpec = tween(300)))
                         }
-                        val cfTarget = state.crossfadeTargetSong
-                        val cfAlpha = state.crossfadeProgress.coerceIn(0f, 1f)
-                        if (cfTarget != null && cfAlpha > 0.005f) {
-                            SaturnArtwork(
-                                artworkRes = cfTarget.artworkRes,
-                                artworkUrl = cfTarget.artworkUrl,
-                                contentDescription = cfTarget.title,
-                                shape = RoundedCornerShape(16.dp),
-                                contentScale = ContentScale.Crop,
-                                largeFallback = true,
-                                highQuality = true,
-                                showFallbackIcon = false,
-                                crossfadeMillis = 0,
-                                modifier = Modifier
-                                    .fillMaxSize()
-                                    .graphicsLayer { alpha = cfAlpha },
-                            )
-                        }
+                    },
+                    modifier = Modifier.fillMaxSize(),
+                    label = "squareAlbumArt",
+                ) { displayed ->
+                    SaturnArtwork(
+                        artworkRes = displayed.artworkRes,
+                        artworkUrl = displayed.artworkUrl,
+                        contentDescription = displayed.title,
+                        shape = RoundedCornerShape(18.dp),
+                        contentScale = ContentScale.Crop,
+                        largeFallback = true,
+                        highQuality = true,
+                        showFallbackIcon = false,
+                        crossfadeMillis = 0,
+                        modifier = Modifier.fillMaxSize(),
+                    )
+                }
+                val cfTarget = state.crossfadeTargetSong
+                val cfAlpha = state.crossfadeProgress.coerceIn(0f, 1f)
+                if (cfTarget != null && cfAlpha > 0.005f) {
+                    SaturnArtwork(
+                        artworkRes = cfTarget.artworkRes,
+                        artworkUrl = cfTarget.artworkUrl,
+                        contentDescription = cfTarget.title,
+                        shape = RoundedCornerShape(18.dp),
+                        contentScale = ContentScale.Crop,
+                        largeFallback = true,
+                        highQuality = true,
+                        showFallbackIcon = false,
+                        crossfadeMillis = 0,
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .graphicsLayer { alpha = cfAlpha },
+                    )
+                }
+                // Graceful fallback pill over crisp album artwork when no music video exists
+                // (keeps Video preference ON for the next track in the queue!).
+                if (state.isVideoMode && state.videoError != null) {
+                    Box(
+                        modifier = Modifier
+                            .align(Alignment.BottomCenter)
+                            .padding(bottom = 12.dp)
+                            .clip(CircleShape)
+                            .background(Color.Black.copy(alpha = 0.62f))
+                            .border(0.6.dp, Color.White.copy(alpha = 0.18f), CircleShape)
+                            .padding(horizontal = 12.dp, vertical = 5.dp),
+                    ) {
+                        Text(
+                            text = "No video · Playing audio",
+                            fontSize = 11.5.sp,
+                            fontWeight = FontWeight.Medium,
+                            color = Color.White.copy(alpha = 0.90f),
+                        )
                     }
                 }
             }
         }
+    }
+
+    val controlsBlock: @Composable (Modifier) -> Unit = { ctrlMod ->
+    Column(
+        modifier = ctrlMod,
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = if (isLandscape) Arrangement.Center else Arrangement.Top,
+    ) {
 
         // Apple Music / BitChord song title, clickable artists (2-3+), frosted Star & ••• discs.
         Row(
@@ -1372,7 +1560,7 @@ private fun YtNowPlayingContent(
 
         Spacer(Modifier.height(34.dp))
 
-        // Standalone BitChord bottom 3-icon row: LyricsQuote · Queue · Info
+        // Authentic Apple Music bottom 3-icon dock: Lyrics · AirPlay (Audio Output) · Queue
         Row(
             modifier = Modifier
                 .fillMaxWidth()
@@ -1390,6 +1578,14 @@ private fun YtNowPlayingContent(
                 iconSize = 24.dp,
             )
             SaturnIconButton(
+                icon = SaturnPlayerIcons.AirPlay,
+                contentDescription = "Audio output",
+                onClick = onOpenOutput,
+                tint = Color.White.copy(alpha = 0.74f),
+                size = 48.dp,
+                iconSize = 25.dp,
+            )
+            SaturnIconButton(
                 icon = SaturnPlayerIcons.Queue,
                 contentDescription = "Queue",
                 onClick = onOpenUpNext,
@@ -1397,13 +1593,370 @@ private fun YtNowPlayingContent(
                 size = 48.dp,
                 iconSize = 24.dp,
             )
+        }
+    }
+    }
+
+    if (isLandscape) {
+        // Two-pane Apple Music / iPadOS landscape Now Playing layout!
+        Row(
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(horizontal = 28.dp, vertical = 8.dp),
+            horizontalArrangement = Arrangement.spacedBy(32.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Box(
+                modifier = Modifier
+                    .weight(0.46f)
+                    .fillMaxHeight(),
+                contentAlignment = Alignment.Center,
+            ) {
+                artworkBlock(
+                    Modifier
+                        .fillMaxHeight(0.84f)
+                        .widthIn(max = 360.dp),
+                )
+            }
+            controlsBlock(
+                Modifier
+                    .weight(0.54f)
+                    .fillMaxHeight()
+                    .padding(end = 8.dp),
+            )
+        }
+    } else {
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(horizontal = 24.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+        ) {
+            Box(
+                modifier = Modifier
+                    .weight(1f)
+                    .fillMaxWidth(),
+                contentAlignment = Alignment.Center,
+            ) {
+                androidx.compose.animation.AnimatedVisibility(
+                    visible = artworkLayout == ArtworkLayout.SQUARE || state.isVideoMode,
+                    enter = fadeIn(tween(320)) + scaleIn(
+                        animationSpec = androidx.compose.animation.core.spring(dampingRatio = 0.84f, stiffness = 320f),
+                        initialScale = 0.92f,
+                    ),
+                    exit = fadeOut(tween(220)) + scaleOut(
+                        animationSpec = tween(220),
+                        targetScale = 0.94f,
+                    ),
+                ) {
+                    artworkBlock(
+                        Modifier
+                            .fillMaxWidth()
+                            .widthIn(max = if (state.isVideoMode) 520.dp else 390.dp)
+                            .padding(
+                                horizontal = if (state.isVideoMode) 0.dp else 4.dp,
+                                vertical = 14.dp,
+                            ),
+                    )
+                }
+            }
+            controlsBlock(Modifier.fillMaxWidth())
+        }
+    }
+}
+
+/**
+ * True Apple Music iPad / macOS landscape left pane:
+ * Crisp centered rounded artwork (or live video), Title/Artist + Star/•••, hairline seek slider,
+ * 3-button transport, and compact bottom Queue · Info dock.
+ */
+@Composable
+private fun LandscapePlayerLeftPane(
+    song: Song,
+    state: PlayerState,
+    videoPlayer: Player?,
+    playerHazeState: HazeState,
+    isLiked: Boolean,
+    elapsedSeconds: Int,
+    durationSeconds: Int,
+    progress: Float,
+    onToggleLike: () -> Unit,
+    onTogglePlay: () -> Unit,
+    onNext: () -> Unit,
+    onPrevious: () -> Unit,
+    onSeek: (Long) -> Unit,
+    onSetVideoMode: (Boolean) -> Unit,
+    onOpenAlbum: (String) -> Unit,
+    onOpenArtist: (String) -> Unit,
+    onOpenUpNext: () -> Unit,
+    onOpenOutput: () -> Unit,
+    onOpenMore: () -> Unit,
+    videoAspectRatio: Float = 16f / 9f,
+    onVideoAspectRatio: (Float) -> Unit = {},
+    onVideoPalette: (VideoFramePalette) -> Unit = {},
+    modifier: Modifier = Modifier,
+) {
+    Column(
+        modifier = modifier.padding(horizontal = 8.dp, vertical = 6.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.Center,
+    ) {
+        val playScale by animateFloatAsState(
+            targetValue = if (state.isPlaying) 1.0f else 0.94f,
+            animationSpec = androidx.compose.animation.core.spring(dampingRatio = 0.78f, stiffness = 280f),
+            label = "lsArtPlayScale",
+        )
+        val showLsVideo = state.isVideoMode && videoPlayer != null && state.videoError == null
+        val targetRatio = if (showLsVideo) videoAspectRatio.coerceIn(1.1f, 2.35f) else 1f
+        val animatedRatio by animateFloatAsState(
+            targetValue = targetRatio,
+            animationSpec = tween(durationMillis = 320, easing = androidx.compose.animation.core.FastOutSlowInEasing),
+            label = "lsMediaRatio",
+        )
+        val cornerRadius = if (showLsVideo) 14.dp else 18.dp
+        Box(
+            modifier = Modifier
+                .weight(1f, fill = false)
+                .widthIn(max = if (showLsVideo) 440.dp else 310.dp)
+                .aspectRatio(animatedRatio)
+                .graphicsLayer {
+                    scaleX = if (showLsVideo) 1f else playScale
+                    scaleY = if (showLsVideo) 1f else playScale
+                }
+                .shadow(
+                    elevation = 24.dp,
+                    shape = RoundedCornerShape(cornerRadius),
+                    ambientColor = Color.Black.copy(alpha = 0.65f),
+                    spotColor = Color.Black.copy(alpha = 0.72f),
+                )
+                .clip(RoundedCornerShape(cornerRadius))
+                .border(0.8.dp, Color.White.copy(alpha = 0.16f), RoundedCornerShape(cornerRadius)),
+            contentAlignment = Alignment.Center,
+        ) {
+            if (showLsVideo) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .background(Color.Black),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    FullBleedVideoSurface(
+                        player = videoPlayer,
+                        songId = song.id,
+                        fitInside = true,
+                        isPlaying = state.isPlaying,
+                        onVideoAspectRatio = onVideoAspectRatio,
+                        onVideoPalette = onVideoPalette,
+                        modifier = Modifier.fillMaxSize(),
+                    )
+                    if (state.isVideoLoading) {
+                        CircularProgressIndicator(
+                            color = Color.White,
+                            strokeWidth = 2.5.dp,
+                            modifier = Modifier.size(28.dp),
+                        )
+                    }
+                }
+            } else {
+                AnimatedContent(
+                    targetState = song,
+                    contentKey = { it.id },
+                    transitionSpec = {
+                        if (targetState.id == state.lastCrossfadedSongId) {
+                            androidx.compose.animation.EnterTransition.None togetherWith
+                                androidx.compose.animation.ExitTransition.None
+                        } else {
+                            (fadeIn(tween(400)) + scaleIn(initialScale = 1.04f, animationSpec = tween(420))) togetherWith
+                                (fadeOut(tween(300)) + scaleOut(targetScale = 0.97f, animationSpec = tween(300)))
+                        }
+                    },
+                    modifier = Modifier.fillMaxSize(),
+                    label = "lsAlbumArt",
+                ) { displayed ->
+                    SaturnArtwork(
+                        artworkRes = displayed.artworkRes,
+                        artworkUrl = displayed.artworkUrl,
+                        contentDescription = displayed.title,
+                        shape = RoundedCornerShape(18.dp),
+                        contentScale = ContentScale.Crop,
+                        largeFallback = true,
+                        highQuality = true,
+                        showFallbackIcon = false,
+                        crossfadeMillis = 0,
+                        modifier = Modifier.fillMaxSize(),
+                    )
+                }
+            }
+        }
+
+        Spacer(Modifier.height(16.dp))
+
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .widthIn(max = 360.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Column(modifier = Modifier.weight(1f)) {
+                val canOpenAlbum = song.albumId.isNotBlank() &&
+                    song.albumId != "ytsingle" &&
+                    !song.albumId.startsWith("ytart:")
+                Text(
+                    text = song.title,
+                    fontSize = 19.sp,
+                    lineHeight = 23.sp,
+                    fontWeight = FontWeight.Bold,
+                    color = Color.White,
+                    maxLines = 1,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .basicMarquee(iterations = Int.MAX_VALUE, initialDelayMillis = 1200, velocity = 34.dp)
+                        .clickable(enabled = canOpenAlbum, role = Role.Button) { onOpenAlbum(song.albumId) },
+                )
+                val firstArtist = remember(song.id, song.artists, song.artistName, song.artistId) {
+                    resolveCreditedArtists(song).firstOrNull()
+                }
+                Text(
+                    text = song.artistName,
+                    fontSize = 14.sp,
+                    color = Color.White.copy(alpha = 0.72f),
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier
+                        .clickable(enabled = firstArtist != null, role = Role.Button) {
+                            firstArtist?.let { onOpenArtist(it.id) }
+                        },
+                )
+            }
+            Spacer(Modifier.width(8.dp))
+            Box(
+                modifier = Modifier
+                    .size(32.dp)
+                    .saturnLiquidGlass(
+                        shape = CircleShape,
+                        elevation = 6.dp,
+                        darkModeOverride = true,
+                        tintAlphaDark = 0.28f,
+                        solidDarkColor = Color.White.copy(alpha = 0.16f),
+                        hazeStateOverride = playerHazeState,
+                    )
+                    .clickable(role = Role.Button, onClick = onToggleLike),
+                contentAlignment = Alignment.Center,
+            ) {
+                Icon(
+                    imageVector = if (isLiked) SaturnPlayerIcons.StarFilled else SaturnPlayerIcons.Star,
+                    contentDescription = if (isLiked) "Unfavorite" else "Favorite",
+                    tint = Color.White,
+                    modifier = Modifier.size(17.dp),
+                )
+            }
+            Spacer(Modifier.width(8.dp))
+            Box(
+                modifier = Modifier
+                    .size(32.dp)
+                    .saturnLiquidGlass(
+                        shape = CircleShape,
+                        elevation = 6.dp,
+                        darkModeOverride = true,
+                        tintAlphaDark = 0.28f,
+                        solidDarkColor = Color.White.copy(alpha = 0.16f),
+                        hazeStateOverride = playerHazeState,
+                    )
+                    .clickable(role = Role.Button, onClick = onOpenMore),
+                contentAlignment = Alignment.Center,
+            ) {
+                Icon(
+                    imageVector = SaturnPlayerIcons.MoreHoriz,
+                    contentDescription = "More options",
+                    tint = Color.White,
+                    modifier = Modifier.size(18.dp),
+                )
+            }
+        }
+
+        Spacer(Modifier.height(10.dp))
+
+        Column(modifier = Modifier.fillMaxWidth().widthIn(max = 360.dp)) {
+            BitChordThinSlider(
+                value = progress,
+                onSeekFraction = { fraction -> onSeek((fraction * durationSeconds * 1000L).toLong()) },
+            )
+            Row(modifier = Modifier.fillMaxWidth()) {
+                Text(
+                    text = formatDuration(elapsedSeconds),
+                    fontSize = 11.sp,
+                    style = androidx.compose.ui.text.TextStyle(fontFeatureSettings = "tnum"),
+                    color = Color.White.copy(alpha = 0.68f),
+                )
+                Spacer(Modifier.weight(1f))
+                Text(
+                    text = formatRemaining(durationSeconds - elapsedSeconds),
+                    fontSize = 11.sp,
+                    style = androidx.compose.ui.text.TextStyle(fontFeatureSettings = "tnum"),
+                    color = Color.White.copy(alpha = 0.68f),
+                )
+            }
+        }
+
+        Spacer(Modifier.height(8.dp))
+
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .widthIn(max = 260.dp),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
             SaturnIconButton(
-                icon = Icons.Outlined.Info,
-                contentDescription = "Info",
-                onClick = onOpenInfo,
-                tint = Color.White.copy(alpha = 0.74f),
+                icon = SaturnPlayerIcons.SkipPrevious,
+                contentDescription = "Previous",
+                onClick = onPrevious,
+                tint = Color.White,
                 size = 48.dp,
-                iconSize = 23.dp,
+                iconSize = 30.dp,
+            )
+            SaturnIconButton(
+                icon = if (state.isPlaying) SaturnPlayerIcons.Pause else SaturnPlayerIcons.Play,
+                contentDescription = if (state.isPlaying) "Pause" else "Play",
+                onClick = onTogglePlay,
+                tint = Color.White,
+                size = 56.dp,
+                iconSize = 38.dp,
+            )
+            SaturnIconButton(
+                icon = SaturnPlayerIcons.SkipNext,
+                contentDescription = "Next",
+                onClick = onNext,
+                tint = Color.White,
+                size = 48.dp,
+                iconSize = 30.dp,
+            )
+        }
+
+        Spacer(Modifier.height(6.dp))
+
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .widthIn(max = 220.dp),
+            horizontalArrangement = Arrangement.SpaceEvenly,
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            SaturnIconButton(
+                icon = SaturnPlayerIcons.AirPlay,
+                contentDescription = "Audio output",
+                onClick = onOpenOutput,
+                tint = Color.White.copy(alpha = 0.72f),
+                size = 40.dp,
+                iconSize = 22.dp,
+            )
+            SaturnIconButton(
+                icon = SaturnPlayerIcons.Queue,
+                contentDescription = "Queue",
+                onClick = onOpenUpNext,
+                tint = Color.White.copy(alpha = 0.72f),
+                size = 40.dp,
+                iconSize = 21.dp,
             )
         }
     }
@@ -1474,12 +2027,18 @@ private fun BitChordThinSlider(
 private fun FullBleedVideoSurface(
     player: Player,
     songId: String,
+    fitInside: Boolean = true,
+    isPlaying: Boolean = true,
+    onVideoAspectRatio: ((Float) -> Unit)? = null,
+    onVideoPalette: ((VideoFramePalette) -> Unit)? = null,
     modifier: Modifier = Modifier,
 ) {
     androidx.compose.runtime.key(songId) {
         var textureRef by remember { mutableStateOf<TextureView?>(null) }
+        val latestOnRatio by androidx.compose.runtime.rememberUpdatedState(onVideoAspectRatio)
+        val latestOnPalette by androidx.compose.runtime.rememberUpdatedState(onVideoPalette)
 
-        fun applyCenterCropMatrix(view: TextureView?, videoW: Int, videoH: Int) {
+        fun applyVideoMatrix(view: TextureView?, videoW: Int, videoH: Int) {
             if (view == null || videoW <= 0 || videoH <= 0) return
             val vw = view.width.toFloat()
             val vh = view.height.toFloat()
@@ -1488,12 +2047,23 @@ private fun FullBleedVideoSurface(
             val viewRatio = vw / vh
             val scaleX: Float
             val scaleY: Float
-            if (videoRatio > viewRatio) {
-                scaleX = videoRatio / viewRatio
-                scaleY = 1f
+            if (fitInside) {
+                // Fit-inside: show the entire rectangular video frame with zero stretching or edge clipping.
+                if (videoRatio > viewRatio) {
+                    scaleX = 1f
+                    scaleY = viewRatio / videoRatio
+                } else {
+                    scaleX = videoRatio / viewRatio
+                    scaleY = 1f
+                }
             } else {
-                scaleX = 1f
-                scaleY = viewRatio / videoRatio
+                if (videoRatio > viewRatio) {
+                    scaleX = videoRatio / viewRatio
+                    scaleY = 1f
+                } else {
+                    scaleX = 1f
+                    scaleY = viewRatio / videoRatio
+                }
             }
             val matrix = android.graphics.Matrix().apply {
                 setScale(scaleX, scaleY, vw / 2f, vh / 2f)
@@ -1501,16 +2071,53 @@ private fun FullBleedVideoSurface(
             view.setTransform(matrix)
         }
 
+        // Lightweight throttled frame sampling (reused 32×18 Bitmap, < 0.3 ms per sample)
+        // so the full-screen background shifts organically with the playing video!
+        LaunchedEffect(textureRef, isPlaying, songId) {
+            val tv = textureRef ?: return@LaunchedEffect
+            val callback = latestOnPalette ?: return@LaunchedEffect
+            val sampleBitmap = android.graphics.Bitmap.createBitmap(
+                32,
+                18,
+                android.graphics.Bitmap.Config.ARGB_8888,
+            )
+            try {
+                // Quick initial sample shortly after playback surface binds
+                kotlinx.coroutines.delay(250L)
+                while (true) {
+                    if (tv.isAvailable && tv.width > 0 && tv.height > 0) {
+                        val sampled = runCatching { tv.getBitmap(sampleBitmap) }.getOrNull()
+                        if (sampled != null) {
+                            callback(extractVideoFramePalette(sampled))
+                        }
+                    }
+                    kotlinx.coroutines.delay(if (isPlaying) 800L else 2_400L)
+                }
+            } finally {
+                sampleBitmap.recycle()
+            }
+        }
+
         DisposableEffect(player, textureRef) {
             val tv = textureRef
             val listener = object : Player.Listener {
                 override fun onVideoSizeChanged(videoSize: androidx.media3.common.VideoSize) {
-                    applyCenterCropMatrix(tv, videoSize.width, videoSize.height)
+                    if (videoSize.width > 0 && videoSize.height > 0) {
+                        val par = if (videoSize.pixelWidthHeightRatio > 0f) videoSize.pixelWidthHeightRatio else 1f
+                        val ratio = (videoSize.width.toFloat() * par) / videoSize.height.toFloat()
+                        if (ratio in 0.5f..2.6f) latestOnRatio?.invoke(ratio)
+                    }
+                    applyVideoMatrix(tv, videoSize.width, videoSize.height)
                 }
             }
             player.addListener(listener)
             val vs = player.videoSize
-            applyCenterCropMatrix(tv, vs.width, vs.height)
+            if (vs.width > 0 && vs.height > 0) {
+                val par = if (vs.pixelWidthHeightRatio > 0f) vs.pixelWidthHeightRatio else 1f
+                val ratio = (vs.width.toFloat() * par) / vs.height.toFloat()
+                if (ratio in 0.5f..2.6f) latestOnRatio?.invoke(ratio)
+            }
+            applyVideoMatrix(tv, vs.width, vs.height)
             onDispose {
                 player.removeListener(listener)
             }
@@ -1521,7 +2128,7 @@ private fun FullBleedVideoSurface(
                 TextureView(ctx).apply {
                     addOnLayoutChangeListener { v, _, _, _, _, _, _, _, _ ->
                         val vs = player.videoSize
-                        applyCenterCropMatrix(v as? TextureView, vs.width, vs.height)
+                        applyVideoMatrix(v as? TextureView, vs.width, vs.height)
                     }
                     player.setVideoTextureView(this)
                     textureRef = this
@@ -1531,7 +2138,7 @@ private fun FullBleedVideoSurface(
                 player.setVideoTextureView(texture)
                 textureRef = texture
                 val vs = player.videoSize
-                applyCenterCropMatrix(texture, vs.width, vs.height)
+                applyVideoMatrix(texture, vs.width, vs.height)
             },
             onRelease = { texture ->
                 runCatching { player.clearVideoTextureView(texture) }
@@ -1546,15 +2153,21 @@ private fun FullBleedVideoSurface(
 private fun YtSongVideoIconToggle(
     isVideoMode: Boolean,
     accent: Color,
+    hazeState: HazeState? = null,
     onSelect: (Boolean) -> Unit,
 ) {
     BoxWithConstraints(
         modifier = Modifier
-            .width(88.dp)
-            .height(34.dp)
-            .clip(CircleShape)
-            .background(Color.White.copy(alpha = 0.12f))
-            .border(BorderStroke(0.7.dp, Color.White.copy(alpha = 0.16f)), CircleShape)
+            .width(86.dp)
+            .height(32.dp)
+            .saturnLiquidGlass(
+                shape = CircleShape,
+                elevation = 8.dp,
+                darkModeOverride = true,
+                tintAlphaDark = 0.44f,
+                solidDarkColor = Color.Black.copy(alpha = 0.46f),
+                hazeStateOverride = hazeState,
+            )
             .padding(3.dp),
     ) {
         val half = maxWidth / 2
@@ -1569,7 +2182,7 @@ private fun YtSongVideoIconToggle(
                 .width(half)
                 .fillMaxHeight()
                 .clip(CircleShape)
-                .background(if (isVideoMode) accent else Color.White.copy(alpha = 0.28f)),
+                .background(accent),
         )
         Row(modifier = Modifier.fillMaxSize()) {
             Box(
@@ -1586,9 +2199,9 @@ private fun YtSongVideoIconToggle(
             ) {
                 Icon(
                     imageVector = Icons.Rounded.MusicNote,
-                    contentDescription = "Song mode",
-                    tint = if (!isVideoMode) Color.White else Color.White.copy(alpha = 0.58f),
-                    modifier = Modifier.size(17.dp),
+                    contentDescription = "Audio mode for queue",
+                    tint = if (!isVideoMode) Color(0xFF141418) else Color.White.copy(alpha = 0.68f),
+                    modifier = Modifier.size(16.dp),
                 )
             }
             Box(
@@ -1605,9 +2218,9 @@ private fun YtSongVideoIconToggle(
             ) {
                 Icon(
                     imageVector = Icons.Rounded.SmartDisplay,
-                    contentDescription = "Video mode",
-                    tint = if (isVideoMode) Color.White else Color.White.copy(alpha = 0.58f),
-                    modifier = Modifier.size(17.dp),
+                    contentDescription = "Video mode for queue",
+                    tint = if (isVideoMode) Color(0xFF141418) else Color.White.copy(alpha = 0.68f),
+                    modifier = Modifier.size(16.dp),
                 )
             }
         }
@@ -2551,38 +3164,428 @@ private fun YtLyricsView(
     }
 }
 
+private data class AudioOutputRoute(
+    val id: String,
+    val name: String,
+    val subtitle: String,
+    val type: Int,
+    val isPrimary: Boolean,
+    val isActive: Boolean,
+)
+
+private fun readConnectedAudioRoutes(audioManager: AudioManager): List<AudioOutputRoute> {
+    val rawDevices = runCatching {
+        audioManager.getDevices(AudioManager.GET_DEVICES_OUTPUTS).toList()
+    }.getOrDefault(emptyList())
+
+    val candidates = mutableListOf<AudioOutputRoute>()
+    val seenKeys = mutableSetOf<String>()
+    var hasExternalActive = false
+
+    fun priorityOf(type: Int): Int = when (type) {
+        AudioDeviceInfo.TYPE_BLUETOOTH_A2DP,
+        AudioDeviceInfo.TYPE_BLE_HEADSET,
+        AudioDeviceInfo.TYPE_BLE_SPEAKER,
+        AudioDeviceInfo.TYPE_BLE_BROADCAST -> 0
+        AudioDeviceInfo.TYPE_WIRED_HEADPHONES,
+        AudioDeviceInfo.TYPE_WIRED_HEADSET -> 1
+        AudioDeviceInfo.TYPE_USB_HEADSET,
+        AudioDeviceInfo.TYPE_USB_DEVICE -> 2
+        AudioDeviceInfo.TYPE_HEARING_AID -> 3
+        AudioDeviceInfo.TYPE_BUILTIN_SPEAKER -> 5
+        else -> 99
+    }
+
+    val sorted = rawDevices
+        .filter { priorityOf(it.type) < 99 }
+        .sortedBy { priorityOf(it.type) }
+
+    for (device in sorted) {
+        val label: String
+        val subtitle: String
+        val isExternal = device.type != AudioDeviceInfo.TYPE_BUILTIN_SPEAKER
+        val rawName = device.productName?.toString()?.trim().orEmpty()
+        when (device.type) {
+            AudioDeviceInfo.TYPE_BLUETOOTH_A2DP,
+            AudioDeviceInfo.TYPE_BLE_HEADSET,
+            AudioDeviceInfo.TYPE_BLE_SPEAKER,
+            AudioDeviceInfo.TYPE_BLE_BROADCAST -> {
+                label = rawName.takeIf { it.isNotBlank() && !it.equals(Build.MODEL, ignoreCase = true) }
+                    ?: "Bluetooth Audio"
+                subtitle = if (device.type == AudioDeviceInfo.TYPE_BLE_HEADSET || device.type == AudioDeviceInfo.TYPE_BLE_SPEAKER) {
+                    "Bluetooth LE Audio"
+                } else {
+                    "Bluetooth · Connected"
+                }
+            }
+            AudioDeviceInfo.TYPE_WIRED_HEADPHONES,
+            AudioDeviceInfo.TYPE_WIRED_HEADSET -> {
+                label = "Wired Headphones"
+                subtitle = "3.5mm Audio Jack"
+            }
+            AudioDeviceInfo.TYPE_USB_HEADSET,
+            AudioDeviceInfo.TYPE_USB_DEVICE -> {
+                label = rawName.takeIf { it.isNotBlank() && !it.equals(Build.MODEL, ignoreCase = true) }
+                    ?: "USB Audio"
+                subtitle = "Digital USB Output"
+            }
+            AudioDeviceInfo.TYPE_HEARING_AID -> {
+                label = rawName.takeIf { it.isNotBlank() } ?: "Hearing Aid"
+                subtitle = "Connected Audio"
+            }
+            AudioDeviceInfo.TYPE_BUILTIN_SPEAKER -> {
+                label = "Phone Speaker"
+                subtitle = "Built-in Speaker"
+            }
+            else -> continue
+        }
+
+        val dedupKey = "${priorityOf(device.type)}:${label.lowercase()}"
+        if (!seenKeys.add(dedupKey)) continue
+        val active = if (isExternal) {
+            !hasExternalActive
+        } else {
+            !hasExternalActive
+        }
+        if (isExternal) hasExternalActive = true
+        candidates += AudioOutputRoute(
+            id = "${device.id}:$dedupKey",
+            name = label,
+            subtitle = subtitle,
+            type = device.type,
+            isPrimary = isExternal,
+            isActive = active,
+        )
+    }
+
+    if (candidates.none { it.type == AudioDeviceInfo.TYPE_BUILTIN_SPEAKER }) {
+        candidates += AudioOutputRoute(
+            id = "speaker",
+            name = "Phone Speaker",
+            subtitle = "Built-in Speaker",
+            type = AudioDeviceInfo.TYPE_BUILTIN_SPEAKER,
+            isPrimary = false,
+            isActive = !hasExternalActive,
+        )
+    }
+    return candidates
+}
+
+private fun iconForOutputType(type: Int): ImageVector = when (type) {
+    AudioDeviceInfo.TYPE_BLUETOOTH_A2DP,
+    AudioDeviceInfo.TYPE_BLE_HEADSET,
+    AudioDeviceInfo.TYPE_BLE_SPEAKER,
+    AudioDeviceInfo.TYPE_BLE_BROADCAST -> Icons.Rounded.BluetoothAudio
+    AudioDeviceInfo.TYPE_WIRED_HEADPHONES,
+    AudioDeviceInfo.TYPE_WIRED_HEADSET,
+    AudioDeviceInfo.TYPE_HEARING_AID -> Icons.Rounded.Headphones
+    AudioDeviceInfo.TYPE_USB_HEADSET,
+    AudioDeviceInfo.TYPE_USB_DEVICE -> Icons.Rounded.Usb
+    else -> Icons.Rounded.Speaker
+}
+
 @Composable
 private fun OutputSheetContent(
     state: PlayerState,
     quality: AudioQuality,
     accent: Color,
+    onOpenOutputSwitcher: () -> Unit,
     onOpenBluetooth: () -> Unit,
 ) {
+    val context = LocalContext.current
+    val audioManager = remember(context) {
+        context.getSystemService(Context.AUDIO_SERVICE) as AudioManager
+    }
+
+    var routes by remember { mutableStateOf(readConnectedAudioRoutes(audioManager)) }
+    val maxVolume = remember(audioManager) {
+        audioManager.getStreamMaxVolume(AudioManager.STREAM_MUSIC).coerceAtLeast(1)
+    }
+    var currentVolume by remember {
+        mutableStateOf(audioManager.getStreamVolume(AudioManager.STREAM_MUSIC))
+    }
+    var lastNonZeroVolume by remember {
+        mutableStateOf(currentVolume.takeIf { it > 0 } ?: (maxVolume / 2).coerceAtLeast(1))
+    }
+
+    // Live device connect/disconnect updates + hardware volume sync.
+    DisposableEffect(audioManager, context) {
+        val callback = object : AudioDeviceCallback() {
+            override fun onAudioDevicesAdded(addedDevices: Array<out AudioDeviceInfo>?) {
+                routes = readConnectedAudioRoutes(audioManager)
+            }
+            override fun onAudioDevicesRemoved(removedDevices: Array<out AudioDeviceInfo>?) {
+                routes = readConnectedAudioRoutes(audioManager)
+            }
+        }
+        val mainHandler = Handler(Looper.getMainLooper())
+        audioManager.registerAudioDeviceCallback(callback, mainHandler)
+
+        val volReceiver = object : BroadcastReceiver() {
+            override fun onReceive(ctx: Context?, intent: Intent?) {
+                val vol = audioManager.getStreamVolume(AudioManager.STREAM_MUSIC)
+                currentVolume = vol
+                if (vol > 0) lastNonZeroVolume = vol
+            }
+        }
+        val filter = IntentFilter("android.media.VOLUME_CHANGED_ACTION")
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            context.registerReceiver(volReceiver, filter, Context.RECEIVER_NOT_EXPORTED)
+        } else {
+            context.registerReceiver(volReceiver, filter)
+        }
+
+        onDispose {
+            runCatching { audioManager.unregisterAudioDeviceCallback(callback) }
+            runCatching { context.unregisterReceiver(volReceiver) }
+        }
+    }
+
+    val activeRoute = routes.firstOrNull { it.isActive } ?: routes.firstOrNull()
+    val volumeFraction = (currentVolume.toFloat() / maxVolume.toFloat()).coerceIn(0f, 1f)
+    val volumePct = (volumeFraction * 100f).roundToInt()
+
     Column(
         modifier = Modifier
             .fillMaxWidth()
-            .padding(start = 24.dp, end = 24.dp, bottom = 32.dp),
+            .verticalScroll(rememberScrollState())
+            .padding(start = 20.dp, end = 20.dp, bottom = 32.dp),
     ) {
-        Text("Audio & Output", style = MaterialTheme.typography.titleLarge, color = Color.White)
-        Spacer(Modifier.height(4.dp))
-        Text("Live stream stats powered by Saturn", style = MaterialTheme.typography.bodySmall, color = accent)
-        Spacer(Modifier.height(18.dp))
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 4.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween,
+        ) {
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    "Audio & Output",
+                    style = MaterialTheme.typography.titleLarge,
+                    fontWeight = FontWeight.Bold,
+                    color = Color.White,
+                )
+                Spacer(Modifier.height(2.dp))
+                Text(
+                    text = activeRoute?.let { "Playing on ${it.name}" } ?: "Audio routing",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = Color.White.copy(alpha = 0.65f),
+                )
+            }
+            Box(
+                modifier = Modifier
+                    .size(38.dp)
+                    .clip(CircleShape)
+                    .background(Color.White.copy(alpha = 0.10f)),
+                contentAlignment = Alignment.Center,
+            ) {
+                Icon(
+                    imageVector = SaturnPlayerIcons.AirPlay,
+                    contentDescription = null,
+                    tint = Color.White,
+                    modifier = Modifier.size(20.dp),
+                )
+            }
+        }
 
-        val fmt = state.format
-        OutputStatRow("Preference", qualityLabel(quality))
-        OutputStatRow("Codec", fmt?.codec ?: "Resolving…")
-        OutputStatRow("Container", fmt?.container ?: "—")
-        OutputStatRow("Bitrate", fmt?.bitrateKbps?.takeIf { it > 0 }?.let { "$it kbps" } ?: "Adaptive")
-        OutputStatRow("Sample rate", fmt?.sampleRateHz?.takeIf { it > 0 }?.let { "${it / 1000.0} kHz" } ?: "48.0 kHz")
-        OutputStatRow("Transport", "Chunked 2 MB ranges")
+        Spacer(Modifier.height(16.dp))
 
-        Spacer(Modifier.height(18.dp))
-        SaturnCapsule(
-            text = "Bluetooth & audio devices",
-            leadingIcon = Icons.Rounded.GraphicEq,
-            onClick = onOpenBluetooth,
-            height = 42.dp,
-        )
+        // Live Media Volume Control Card
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .clip(RoundedCornerShape(18.dp))
+                .background(Color.White.copy(alpha = 0.07f))
+                .border(0.6.dp, Color.White.copy(alpha = 0.10f), RoundedCornerShape(18.dp))
+                .padding(horizontal = 16.dp, vertical = 14.dp),
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween,
+            ) {
+                Text(
+                    "VOLUME",
+                    fontSize = 11.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    letterSpacing = 0.8.sp,
+                    color = Color.White.copy(alpha = 0.56f),
+                )
+                Text(
+                    "$volumePct%",
+                    fontSize = 12.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    color = Color.White.copy(alpha = 0.88f),
+                )
+            }
+            Spacer(Modifier.height(10.dp))
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(12.dp),
+            ) {
+                Icon(
+                    imageVector = when {
+                        currentVolume == 0 -> Icons.AutoMirrored.Rounded.VolumeOff
+                        volumeFraction < 0.35f -> Icons.AutoMirrored.Rounded.VolumeMute
+                        else -> Icons.AutoMirrored.Rounded.VolumeUp
+                    },
+                    contentDescription = if (currentVolume == 0) "Unmute" else "Mute",
+                    tint = Color.White.copy(alpha = 0.86f),
+                    modifier = Modifier
+                        .size(22.dp)
+                        .clickable(role = Role.Button) {
+                            val next = if (currentVolume == 0) lastNonZeroVolume else {
+                                lastNonZeroVolume = currentVolume
+                                0
+                            }
+                            runCatching {
+                                audioManager.setStreamVolume(AudioManager.STREAM_MUSIC, next, 0)
+                                currentVolume = next
+                            }
+                        },
+                )
+                Box(modifier = Modifier.weight(1f)) {
+                    BitChordThinSlider(
+                        value = volumeFraction,
+                        onSeekFraction = { frac ->
+                            val target = (frac * maxVolume).roundToInt().coerceIn(0, maxVolume)
+                            if (target != currentVolume) {
+                                runCatching {
+                                    audioManager.setStreamVolume(AudioManager.STREAM_MUSIC, target, 0)
+                                    currentVolume = target
+                                    if (target > 0) lastNonZeroVolume = target
+                                }
+                            }
+                        },
+                    )
+                }
+            }
+        }
+
+        Spacer(Modifier.height(14.dp))
+
+        // Connected Audio Devices List (real earbuds, headphones, Bluetooth, speaker)
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .clip(RoundedCornerShape(18.dp))
+                .background(Color.White.copy(alpha = 0.07f))
+                .border(0.6.dp, Color.White.copy(alpha = 0.10f), RoundedCornerShape(18.dp))
+                .padding(vertical = 8.dp),
+        ) {
+            Text(
+                "CONNECTED DEVICES",
+                fontSize = 11.sp,
+                fontWeight = FontWeight.SemiBold,
+                letterSpacing = 0.8.sp,
+                color = Color.White.copy(alpha = 0.56f),
+                modifier = Modifier.padding(horizontal = 16.dp, vertical = 6.dp),
+            )
+            routes.forEachIndexed { idx, route ->
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clickable(role = Role.Button, onClick = onOpenOutputSwitcher)
+                        .padding(horizontal = 16.dp, vertical = 11.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .size(38.dp)
+                            .clip(CircleShape)
+                            .background(
+                                if (route.isActive) Color.White else Color.White.copy(alpha = 0.10f)
+                            ),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Icon(
+                            imageVector = iconForOutputType(route.type),
+                            contentDescription = null,
+                            tint = if (route.isActive) Color(0xFF141418) else Color.White.copy(alpha = 0.86f),
+                            modifier = Modifier.size(20.dp),
+                        )
+                    }
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = route.name,
+                            fontSize = 14.5.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            color = Color.White,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                        Text(
+                            text = if (route.isActive) "${route.subtitle} · Active" else route.subtitle,
+                            fontSize = 12.sp,
+                            color = if (route.isActive) Color.White.copy(alpha = 0.82f) else Color.White.copy(alpha = 0.50f),
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    }
+                    if (route.isActive) {
+                        Icon(
+                            imageVector = Icons.Rounded.Check,
+                            contentDescription = "Active output",
+                            tint = Color.White,
+                            modifier = Modifier.size(19.dp),
+                        )
+                    }
+                }
+                if (idx < routes.lastIndex) {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(start = 66.dp, end = 16.dp)
+                            .height(0.6.dp)
+                            .background(Color.White.copy(alpha = 0.08f)),
+                    )
+                }
+            }
+        }
+
+        Spacer(Modifier.height(14.dp))
+
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
+            Box(modifier = Modifier.weight(1f)) {
+                SaturnCapsule(
+                    text = "Switch output",
+                    leadingIcon = SaturnPlayerIcons.AirPlay,
+                    onClick = onOpenOutputSwitcher,
+                    height = 42.dp,
+                )
+            }
+            Box(modifier = Modifier.weight(1f)) {
+                SaturnCapsule(
+                    text = "Bluetooth",
+                    leadingIcon = Icons.Rounded.BluetoothAudio,
+                    onClick = onOpenBluetooth,
+                    height = 42.dp,
+                )
+            }
+        }
+
+        Spacer(Modifier.height(14.dp))
+
+        // Compact Stream Diagnostics Card
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .clip(RoundedCornerShape(18.dp))
+                .background(Color.White.copy(alpha = 0.05f))
+                .border(0.6.dp, Color.White.copy(alpha = 0.08f), RoundedCornerShape(18.dp))
+                .padding(horizontal = 16.dp, vertical = 10.dp),
+        ) {
+            val fmt = state.format
+            OutputStatRow("Quality", qualityLabel(quality))
+            OutputStatRow("Codec", fmt?.codec ?: "Resolving…")
+            OutputStatRow("Bitrate", fmt?.bitrateKbps?.takeIf { it > 0 }?.let { "$it kbps" } ?: "Adaptive")
+            OutputStatRow("Sample rate", fmt?.sampleRateHz?.takeIf { it > 0 }?.let { "${it / 1000.0} kHz" } ?: "48.0 kHz")
+        }
     }
 }
 

@@ -204,6 +204,9 @@ class SaturnMedia3Engine(
     private var crossfadePlayer: ExoPlayer? = null
     private var crossfadeJob: Job? = null
     private var crossfadeWarmedSongId: String? = null
+    private var crossfadeWarmedVideoSongId: String? = null
+    private var pendingResumeSeekMs: Long = -1L
+    private var pendingResumeSongId: String? = null
     @Volatile
     private var isCrossfading = false
     private var crossfadeSeconds = 0
@@ -228,6 +231,7 @@ class SaturnMedia3Engine(
     private var normalizeVolume: Boolean = false
     private var autoplaySimilar: Boolean = true
     private var streamOnWifiOnly: Boolean = false
+    private var preferredVideoMode: Boolean = true
     private var gaplessEnabled: Boolean = true
     private var preloadEnabled: Boolean = true
     private var baseVolume: Float = 1f
@@ -260,6 +264,7 @@ class SaturnMedia3Engine(
 
     // Stream URL TTL cache + in-flight request deduplication.
     private val resolvedStreamCache = ConcurrentHashMap<String, CachedStream>()
+    private val resolvedVideoCache = ConcurrentHashMap<String, CachedVideoStream>()
     private val inFlightResolves = ConcurrentHashMap<String, Deferred<ResolvedChoice>>()
 
     // Debug-only performance instrumentation state.
@@ -327,6 +332,17 @@ class SaturnMedia3Engine(
                 }
                 Player.STATE_READY -> {
                     if (curSong == null || !mediaMatchesSong(player.currentMediaItem, curSong.id)) return
+                    // Guaranteed exact-position resume after Song <-> Video switch (prevents reset to 0:00!).
+                    if (pendingResumeSeekMs > 0L && curSong.id == pendingResumeSongId) {
+                        val targetMs = pendingResumeSeekMs
+                        pendingResumeSeekMs = -1L
+                        pendingResumeSongId = null
+                        val actualMs = player.currentPosition.coerceAtLeast(0L)
+                        if (kotlin.math.abs(actualMs - targetMs) > 1_200L) {
+                            player.seekTo(targetMs)
+                            _state.update { it.copy(positionMs = targetMs) }
+                        }
+                    }
                     if (perfRebufferStartMs > 0L && player.isPlaying) {
                         val dur = SystemClock.elapsedRealtime() - perfRebufferStartMs
                         perfRebufferStartMs = 0L
@@ -429,6 +445,15 @@ class SaturnMedia3Engine(
                     normalizeVolume = s.normalizeVolume
                     autoplaySimilar = s.autoplaySimilar
                     streamOnWifiOnly = s.streamOnWifiOnly
+                    val videoPrefChanged = preferredVideoMode != s.preferVideoMode
+                    preferredVideoMode = s.preferVideoMode
+                    if (videoPrefChanged) {
+                        val cur = _state.value
+                        val curSong = cur.currentSong
+                        if (curSong != null && !curSong.isLocal && !curSong.videoId.isNullOrBlank() && cur.isVideoMode != s.preferVideoMode) {
+                            _state.update { it.copy(isVideoMode = s.preferVideoMode) }
+                        }
+                    }
                     applyLoudness(_state.value.currentSong?.videoId)
                     syncAudioDiagnostics()
                 }
@@ -473,7 +498,7 @@ class SaturnMedia3Engine(
             speed = _state.value.speed,
             volume = baseVolume,
             radioEnabled = keepRadio || (distinct.size == 1 && autoplaySimilar),
-            isVideoMode = false,
+            isVideoMode = preferredVideoMode,
         )
         persistStateAsync()
         // When a single track is tapped (e.g. from Search/Home), populate pure BitChord radio behind it.
@@ -508,7 +533,7 @@ class SaturnMedia3Engine(
             player.playWhenReady = true
             player.play()
         } else {
-            val startAt = if (snapshot.error != null) 0L else snapshot.positionMs
+            val startAt = snapshot.positionMs.coerceAtLeast(0L)
             loadAndPlay(snapshot.currentIndex, seekToMs = startAt, autoPlay = true, resetRetry = true)
         }
     }
@@ -536,7 +561,7 @@ class SaturnMedia3Engine(
         val next = resolveNextIndex(snapshot, includeRepeatOne = false)
         if (next != null) {
             val nextSong = snapshot.queue.getOrNull(next)
-            if (nextSong != null && prevSong != null && crossfadeSeconds > 0 && !snapshot.isVideoMode) {
+            if (nextSong != null && prevSong != null && crossfadeSeconds > 0) {
                 if (tryCrossfadeOnSkip(prevSong, next, nextSong)) {
                     return
                 }
@@ -772,14 +797,16 @@ class SaturnMedia3Engine(
     }
 
     override fun startMix(song: Song) {
-        launchSmartRadio(song, isMixMode = true, requestedVideoMode = false)
+        launchSmartRadio(song, isMixMode = true, requestedVideoMode = preferredVideoMode)
     }
 
     override fun startRadio(song: Song, queue: List<Song>) {
-        launchSmartRadio(song, isMixMode = false, requestedVideoMode = _state.value.isVideoMode)
+        launchSmartRadio(song, isMixMode = false, requestedVideoMode = preferredVideoMode)
     }
 
     override fun startRadioWithMode(song: Song, videoMode: Boolean) {
+        preferredVideoMode = videoMode
+        scope.launch { runCatching { settingsRepository.setPreferVideoMode(videoMode) } }
         launchSmartRadio(song, isMixMode = false, requestedVideoMode = videoMode)
     }
 
@@ -899,7 +926,8 @@ class SaturnMedia3Engine(
     }
 
     override fun setVideoMode(enabled: Boolean) {
-        if (enabled) cancelCrossfade()
+        preferredVideoMode = enabled
+        scope.launch { runCatching { settingsRepository.setPreferVideoMode(enabled) } }
         val current = _state.value
         val song = current.currentSong ?: run {
             _state.update { it.copy(isVideoMode = enabled, isVideoLoading = false, videoError = null) }
@@ -908,24 +936,31 @@ class SaturnMedia3Engine(
         val needsReload = current.isVideoMode != enabled ||
             (enabled && (currentVideoSongId != song.id || current.videoError != null))
         if (!needsReload && !current.isVideoLoading) return
+        if (enabled) cancelCrossfade()
         videoJob?.cancel()
         cancelPreload(clearPlayerItems = true)
+
+        val livePosAtTap = maxOf(
+            if (mediaMatchesSong(player.currentMediaItem, song.id)) player.currentPosition.coerceAtLeast(0L) else 0L,
+            current.positionMs.coerceAtLeast(0L),
+        )
+        val wasPlayingAtTap = player.playWhenReady || current.isPlaying || pendingAutoPlay
 
         if (!enabled) {
             currentVideoUrl?.let { audioCache.clearVideoHeaders(it) }
             currentVideoUrl = null
             currentVideoSongId = null
-            _state.update { it.copy(isVideoMode = false, isVideoLoading = false, videoError = null) }
+            _state.update { it.copy(isVideoMode = false, isVideoLoading = false, videoError = null, positionMs = livePosAtTap) }
             val audioUrl = currentResolvedUrl ?: return
-            val resumeMs = player.currentPosition.coerceAtLeast(current.positionMs)
-            val wasPlaying = player.playWhenReady || current.isPlaying || pendingAutoPlay
+            pendingResumeSeekMs = livePosAtTap
+            pendingResumeSongId = song.id
             player.setMediaSource(
                 ProgressiveMediaSource.Factory(audioDataSourceFactory, extractorsFactory)
                     .createMediaSource(buildMediaItem(song, audioUrl)),
-                resumeMs,
+                livePosAtTap,
             )
             player.prepare()
-            player.playWhenReady = wasPlaying
+            player.playWhenReady = wasPlayingAtTap
             schedulePreload()
             return
         }
@@ -940,7 +975,7 @@ class SaturnMedia3Engine(
         val myGen = generation
         videoJob = scope.launch {
             try {
-                val video = resolveBestVideo(videoId)
+                val video = resolveBestVideo(song, videoId)
                 if (myGen != generation || !_state.value.isVideoMode) return@launch
                 if (video == null) {
                     currentVideoSongId = null
@@ -960,8 +995,15 @@ class SaturnMedia3Engine(
                 audioCache.registerVideoHeaders(video.url, video.headers)
                 Log.d(TAG, "Video stream ready: ${video.width}x${video.height} ${video.mimeType} via ${video.profileId}")
 
-                val resumeMs = player.currentPosition.coerceAtLeast(_state.value.positionMs)
-                val wasPlaying = player.playWhenReady || _state.value.isPlaying || pendingAutoPlay
+                val resumeMs = maxOf(
+                    if (mediaMatchesSong(player.currentMediaItem, song.id)) player.currentPosition.coerceAtLeast(0L) else 0L,
+                    _state.value.positionMs.coerceAtLeast(0L),
+                    livePosAtTap,
+                )
+                val wasPlaying = player.playWhenReady || _state.value.isPlaying || pendingAutoPlay || wasPlayingAtTap
+                pendingResumeSeekMs = resumeMs
+                pendingResumeSongId = song.id
+
                 val cleanVideoMime = video.mimeType.substringBefore(';').trim().takeIf { it.isNotBlank() }
                 val videoSource = ProgressiveMediaSource.Factory(videoDataSourceFactory, extractorsFactory)
                     .createMediaSource(
@@ -976,7 +1018,8 @@ class SaturnMedia3Engine(
                 player.setMediaSource(MergingMediaSource(true, videoSource, audioSource), resumeMs)
                 player.prepare()
                 player.playWhenReady = wasPlaying
-                _state.update { it.copy(isVideoLoading = false, videoError = null) }
+                _state.update { it.copy(isVideoLoading = false, videoError = null, positionMs = resumeMs) }
+                schedulePreload()
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Throwable) {
@@ -991,37 +1034,112 @@ class SaturnMedia3Engine(
         }
     }
 
-    private suspend fun resolveBestVideo(videoId: String): InnerTubeXResolver.VideoStream? =
+    private suspend fun extractVideoForId(targetVideoId: String): InnerTubeXResolver.VideoStream? =
         withContext(Dispatchers.IO) {
+            val now = SystemClock.elapsedRealtime()
+            resolvedVideoCache[targetVideoId]?.let { cached ->
+                if (now - cached.resolvedAtMs < STREAM_URL_TTL_MS) {
+                    return@withContext cached.stream
+                } else {
+                    resolvedVideoCache.remove(targetVideoId)
+                }
+            }
+
             val vision = withTimeoutOrNull(7_000) {
                 runCatching {
                     InnerTubeXResolver.extractVideo(
-                        videoId = videoId,
+                        videoId = targetVideoId,
                         maxHeight = 720,
                         client = InnerTubeXResolver.VISIONOS_CLIENT,
                     )
                 }.onFailure {
-                    Log.w(TAG, "VISIONOS video failed for $videoId: ${it.message}")
+                    Log.w(TAG, "VISIONOS video failed for $targetVideoId: ${it.message}")
                 }.getOrNull()
             }
-            if (vision != null) return@withContext vision
+            if (vision != null) {
+                resolvedVideoCache[targetVideoId] = CachedVideoStream(vision, SystemClock.elapsedRealtime())
+                return@withContext vision
+            }
 
             val defaultItx = withTimeoutOrNull(8_000) {
                 runCatching {
-                    InnerTubeXResolver.extractVideo(videoId = videoId, maxHeight = 720)
+                    InnerTubeXResolver.extractVideo(videoId = targetVideoId, maxHeight = 720)
                 }.onFailure {
-                    Log.w(TAG, "InnerTubeX default video failed for $videoId: ${it.message}")
+                    Log.w(TAG, "InnerTubeX default video failed for $targetVideoId: ${it.message}")
                 }.getOrNull()
             }
-            if (defaultItx != null) return@withContext defaultItx
+            if (defaultItx != null) {
+                resolvedVideoCache[targetVideoId] = CachedVideoStream(defaultItx, SystemClock.elapsedRealtime())
+                return@withContext defaultItx
+            }
 
-            withTimeoutOrNull(10_000) {
+            val fallback = withTimeoutOrNull(10_000) {
                 runCatching {
-                    StreamResolver.newPipeVideo(videoId = videoId, maxHeight = 720)
+                    StreamResolver.newPipeVideo(videoId = targetVideoId, maxHeight = 720)
                 }.onFailure {
-                    Log.w(TAG, "NewPipe video failed for $videoId: ${it.message}")
+                    Log.w(TAG, "NewPipe video failed for $targetVideoId: ${it.message}")
                 }.getOrNull()
             }
+            if (fallback != null) {
+                resolvedVideoCache[targetVideoId] = CachedVideoStream(fallback, SystemClock.elapsedRealtime())
+            }
+            fallback
+        }
+
+    /**
+     * Resolves the best playable video stream for ANY song — including official album/Topic tracks:
+     * 1. Checks cached video stream first (0ms).
+     * 2. Uses [com.music.bitchord.data.YtMusicRepository.resolveVideo] (YouTube Music official
+     *    pairing + `SearchFilter.VIDEOS` TrackMatcher) to locate the real Official Music Video!
+     * 3. Gracefully falls back to extracting [videoId] directly (handles direct video uploads & live clips).
+     * Returns null when genuinely no music video exists so the UI falls back smoothly to artwork.
+     */
+    private suspend fun resolveBestVideo(song: Song, videoId: String): InnerTubeXResolver.VideoStream? =
+        withContext(Dispatchers.IO) {
+            val now = SystemClock.elapsedRealtime()
+            resolvedVideoCache[videoId]?.let { cached ->
+                if (now - cached.resolvedAtMs < STREAM_URL_TTL_MS) {
+                    return@withContext cached.stream
+                } else {
+                    resolvedVideoCache.remove(videoId)
+                }
+            }
+
+            // Try matching official audio/Topic track to its real official Music Video first.
+            val matchedVideo = withTimeoutOrNull(4_500) {
+                runCatching {
+                    val durText = song.durationSeconds.takeIf { it > 0 }?.let { secs ->
+                        "%d:%02d".format(secs / 60, secs % 60)
+                    }
+                    val btSong = com.music.bitchord.data.model.Song(
+                        videoId = videoId,
+                        title = song.title,
+                        artist = song.artistName,
+                        thumbnailUrl = song.artworkUrl,
+                        durationText = durText,
+                        artistId = song.artistId.takeIf { it.isNotBlank() },
+                        isVideo = false,
+                    )
+                    com.music.bitchord.data.YtMusicRepository.resolveVideo(btSong)
+                }.onFailure {
+                    Log.w(TAG, "Official video lookup failed for '${song.title}': ${it.message}")
+                }.getOrNull()
+            }
+
+            if (matchedVideo != null && matchedVideo.videoId.isNotBlank() && matchedVideo.videoId != videoId) {
+                val officialStream = extractVideoForId(matchedVideo.videoId)
+                if (officialStream != null) {
+                    resolvedVideoCache[videoId] = CachedVideoStream(officialStream, SystemClock.elapsedRealtime())
+                    Log.d(
+                        TAG,
+                        "Matched official music video for '${song.title}' -> ${matchedVideo.videoId} " +
+                            "(${officialStream.width}x${officialStream.height})"
+                    )
+                    return@withContext officialStream
+                }
+            }
+
+            extractVideoForId(videoId)
         }
 
     override fun setSleepTimer(minutes: Int?) {
@@ -1187,7 +1305,7 @@ class SaturnMedia3Engine(
             perfLog("switch_start from=$fromSongId to=${song.id} gen=$myGen")
         }
 
-        val keepVideo = _state.value.isVideoMode
+        val keepVideo = preferredVideoMode
         activeOutcomeSong = song
         activeOutcomeDurationMs = song.durationSeconds * 1000L
         currentVideoUrl?.let { audioCache.clearVideoHeaders(it) }
@@ -1197,6 +1315,8 @@ class SaturnMedia3Engine(
 
         // CRITICAL FIX: stop & clear previous media item SYNCHRONOUSLY before resolving the new track.
         // Prevents the old song from continuing to play or receiving Play/Pause/Error events!
+        pendingResumeSeekMs = -1L
+        pendingResumeSongId = null
         stopAndClearPlayerSync()
 
         _state.update {
@@ -1208,6 +1328,7 @@ class SaturnMedia3Engine(
                 error = null,
                 isPlaying = false,
                 isBuffering = true,
+                isVideoMode = keepVideo,
                 isVideoLoading = keepVideo,
                 videoError = null,
                 crossfadeProgress = 0f,
@@ -1286,7 +1407,7 @@ class SaturnMedia3Engine(
             }
 
             val parallelVideoJob = if (keepVideo) {
-                async(Dispatchers.IO) { resolveBestVideo(videoId) }
+                async(Dispatchers.IO) { resolveBestVideo(song, videoId) }
             } else null
 
             val resolved: ResolveOutcome
@@ -1433,6 +1554,11 @@ class SaturnMedia3Engine(
         val resolvedAtMs: Long,
     )
 
+    private data class CachedVideoStream(
+        val stream: InnerTubeXResolver.VideoStream,
+        val resolvedAtMs: Long,
+    )
+
     private data class ResolveOutcome(
         val choice: ResolvedChoice,
         val elapsedMs: Long,
@@ -1442,8 +1568,10 @@ class SaturnMedia3Engine(
 
     private fun forgetStream(videoId: String, wipeAll: Boolean = false) {
         resolvedStreamCache.remove(videoId)
+        resolvedVideoCache.remove(videoId)
         if (wipeAll) {
             resolvedStreamCache.clear()
+            resolvedVideoCache.clear()
             StreamResolver.forgetResolved()
         } else {
             StreamResolver.forget(videoId)
@@ -1631,7 +1759,8 @@ class SaturnMedia3Engine(
     private fun schedulePreload() {
         val snapshot = _state.value
         val curSong = snapshot.currentSong ?: return
-        if (!preloadEnabled || !gaplessEnabled || snapshot.isVideoMode || snapshot.repeatMode == RepeatMode.ONE || snapshot.queue.size <= 1) {
+        val inVideoMode = snapshot.isVideoMode
+        if (!preloadEnabled || (!inVideoMode && !gaplessEnabled) || snapshot.repeatMode == RepeatMode.ONE || snapshot.queue.size <= 1) {
             cancelPreload(clearPlayerItems = true)
             return
         }
@@ -1643,8 +1772,9 @@ class SaturnMedia3Engine(
         if (nextSong.id == curSong.id) return
         val nextVideoId = nextSong.videoId?.takeIf { it.isNotBlank() } ?: return
 
-        // Already preloaded (and attached when gapless-only mode) for this exact next song.
-        if (preloadedSongId == nextSong.id && (crossfadeSeconds > 0 || hasTrailingPlayerItem(nextSong.id))) return
+        // Already preloaded (and attached when gapless-only audio mode) for this exact next song.
+        val needsAttach = !inVideoMode && crossfadeSeconds == 0
+        if (preloadedSongId == nextSong.id && (!needsAttach || hasTrailingPlayerItem(nextSong.id))) return
 
         preloadJob?.cancel()
         audioCache.cancelPrefetchesExcept(setOf(curSong.id, nextSong.id))
@@ -1658,7 +1788,7 @@ class SaturnMedia3Engine(
                 else -> 900L
             }
             delay(delayMs)
-            if (myGen != generation || _state.value.isVideoMode || _state.value.repeatMode == RepeatMode.ONE) {
+            if (myGen != generation || _state.value.repeatMode == RepeatMode.ONE) {
                 return@launch
             }
             // Re-verify target is still the live next track.
@@ -1680,7 +1810,7 @@ class SaturnMedia3Engine(
                 return@launch
             }
 
-            if (myGen != generation || _state.value.isVideoMode || _state.value.repeatMode == RepeatMode.ONE) {
+            if (myGen != generation || _state.value.repeatMode == RepeatMode.ONE) {
                 return@launch
             }
             val verifyIdx = resolveNextIndex(_state.value, includeRepeatOne = false) ?: return@launch
@@ -1692,9 +1822,10 @@ class SaturnMedia3Engine(
             preloadedUrl = url
             preloadedFormat = fmt
 
-            // In Crossfade mode, keep active deck strictly single-item so ExoPlayer NEVER
-            // fires REASON_AUTO and replays the incoming track a second time!
-            if (crossfadeSeconds > 0) {
+            val stillVideoMode = _state.value.isVideoMode
+            // In Crossfade or Video mode, keep active deck strictly single-item so ExoPlayer
+            // NEVER attaches an audio-only item onto a MergingMediaSource or replays twice.
+            if (stillVideoMode || crossfadeSeconds > 0) {
                 clearTrailingPlayerItems()
             } else if (player.playbackState != Player.STATE_IDLE &&
                 mediaMatchesSong(player.currentMediaItem, curSong.id)
@@ -1703,12 +1834,22 @@ class SaturnMedia3Engine(
                 player.addMediaItem(buildMediaItem(liveNext, url))
             }
 
-            // Warm opening bytes without re-resolving the URL.
+            // Warm opening audio bytes without re-resolving the URL (in both audio & video mode!).
             audioCache.warmOpeningBytes(liveNext, url, delayMs = 0L) { warmedBytes ->
                 perfLog(
-                    "preload_done song=${liveNext.id} gen=$myGen " +
+                    "preload_done song=${liveNext.id} gen=$myGen videoMode=$stillVideoMode " +
                         "resolveMs=${resolved.elapsedMs} cacheHit=${resolved.cacheHit} warmBytes=$warmedBytes"
                 )
+            }
+
+            // While watching in Video mode, also pre-resolve the next track's video stream URL
+            // so skipping forward starts both audio & video near-instantly.
+            if (stillVideoMode && !SaturnBridge.isDataSaver()) {
+                launch(Dispatchers.IO) {
+                    runCatching {
+                        withTimeoutOrNull(12_000) { resolveBestVideo(liveNext, nextVideoId) }
+                    }
+                }
             }
         }
     }
@@ -1944,6 +2085,7 @@ class SaturnMedia3Engine(
                 shuffle = saved.shuffle,
                 repeatMode = saved.repeatMode,
                 radioEnabled = saved.radioEnabled,
+                isVideoMode = preferredVideoMode,
                 isPlaying = false,
                 isBuffering = false,
             )
@@ -2037,10 +2179,40 @@ class SaturnMedia3Engine(
         }
     }
 
+    private fun buildCrossfadeSource(nextSong: Song, nextUrl: String): androidx.media3.exoplayer.source.MediaSource {
+        val audioSource = buildAudioSource(nextSong, nextUrl)
+        if (!preferredVideoMode || nextSong.isLocal) {
+            crossfadeWarmedVideoSongId = null
+            return audioSource
+        }
+        val videoId = nextSong.videoId?.takeIf { it.isNotBlank() } ?: run {
+            crossfadeWarmedVideoSongId = null
+            return audioSource
+        }
+        val cachedVideo = resolvedVideoCache[videoId]?.takeIf {
+            SystemClock.elapsedRealtime() - it.resolvedAtMs < STREAM_URL_TTL_MS
+        }?.stream ?: run {
+            crossfadeWarmedVideoSongId = null
+            return audioSource
+        }
+        audioCache.registerVideoHeaders(cachedVideo.url, cachedVideo.headers)
+        val cleanMime = cachedVideo.mimeType.substringBefore(';').trim().takeIf { it.isNotBlank() }
+        val videoSource = ProgressiveMediaSource.Factory(videoDataSourceFactory, extractorsFactory)
+            .createMediaSource(
+                MediaItem.Builder()
+                    .setMediaId("${nextSong.id}#video")
+                    .setUri(cachedVideo.url)
+                    .apply { if (cleanMime != null) setMimeType(cleanMime) }
+                    .build()
+            )
+        crossfadeWarmedVideoSongId = nextSong.id
+        return MergingMediaSource(true, videoSource, audioSource)
+    }
+
     private fun maybeStartCrossfade(curSong: Song, posMs: Long, durMs: Long) {
         if (isCrossfading || crossfadeSeconds <= 0) return
         val snap = _state.value
-        if (snap.isVideoMode || snap.repeatMode == RepeatMode.ONE || snap.queue.size <= 1) return
+        if (snap.repeatMode == RepeatMode.ONE || snap.queue.size <= 1) return
         if (!player.isPlaying || player.playbackState != Player.STATE_READY) return
         val fadeMs = crossfadeSeconds * 1_000L
         if (durMs < fadeMs * 2L + 4_000L) return
@@ -2062,9 +2234,9 @@ class SaturnMedia3Engine(
             deck.setPlaybackSpeed(_state.value.speed)
             deck.volume = 0f
             deck.playWhenReady = false
-            deck.setMediaSource(buildAudioSource(nextSong, nextUrl), 0L)
+            deck.setMediaSource(buildCrossfadeSource(nextSong, nextUrl), 0L)
             deck.prepare()
-            perfLog("crossfade_prewarm song=${nextSong.id} remainingMs=$remainingMs")
+            perfLog("crossfade_prewarm song=${nextSong.id} remainingMs=$remainingMs video=${crossfadeWarmedVideoSongId == nextSong.id}")
             return
         }
 
@@ -2140,7 +2312,7 @@ class SaturnMedia3Engine(
                 return@launch
             }
             if (myGen != generation) return@launch
-            if (!player.playWhenReady || _state.value.isVideoMode) {
+            if (!player.playWhenReady) {
                 loadAndPlay(nextIdx, autoPlay = pendingAutoPlay, resetRetry = true, fromSongId = prevSong.id)
                 return@launch
             }
@@ -2181,7 +2353,7 @@ class SaturnMedia3Engine(
                     crossfadeWarmedSongId = nextSong.id
                     deck.setPlaybackSpeed(_state.value.speed)
                     deck.volume = 0f
-                    deck.setMediaSource(buildAudioSource(nextSong, nextUrl), 0L)
+                    deck.setMediaSource(buildCrossfadeSource(nextSong, nextUrl), 0L)
                     deck.prepare()
                 }
                 deck.playWhenReady = true
@@ -2303,6 +2475,22 @@ class SaturnMedia3Engine(
                 bufferingSinceMs = SystemClock.elapsedRealtime()
                 lastWatchdogPosMs = -1L
 
+                val swappedWithVideo = crossfadeWarmedVideoSongId == nextSong.id
+                val cachedVidForNext = nextSong.videoId?.let { vid ->
+                    resolvedVideoCache[vid]?.takeIf {
+                        SystemClock.elapsedRealtime() - it.resolvedAtMs < STREAM_URL_TTL_MS
+                    }?.stream
+                }
+                if (swappedWithVideo && cachedVidForNext != null) {
+                    currentVideoUrl = cachedVidForNext.url
+                    currentVideoSongId = nextSong.id
+                } else {
+                    currentVideoUrl?.let { audioCache.clearVideoHeaders(it) }
+                    currentVideoUrl = null
+                    currentVideoSongId = null
+                }
+                crossfadeWarmedVideoSongId = null
+                val nextWantsVideo = preferredVideoMode && !nextSong.isLocal && !nextSong.videoId.isNullOrBlank()
                 val livePlaying = player.isPlaying || (player.playWhenReady && player.playbackState == Player.STATE_READY)
                 val fmt = initialFormatFor(nextUrl)
                 _state.update {
@@ -2315,12 +2503,18 @@ class SaturnMedia3Engine(
                         error = null,
                         isPlaying = livePlaying,
                         isBuffering = player.playbackState == Player.STATE_BUFFERING,
-                        isVideoLoading = false,
+                        isVideoMode = nextWantsVideo,
+                        isVideoLoading = nextWantsVideo && !swappedWithVideo,
                         videoError = null,
                         crossfadeProgress = 0f,
                         crossfadeTargetSong = null,
                         lastCrossfadedSongId = nextSong.id,
                     )
+                }
+                // If incoming deck only warmed audio (video wasn't cached yet), attach video smoothly
+                // right at the current playback millisecond without resetting audio!
+                if (nextWantsVideo && !swappedWithVideo) {
+                    setVideoMode(true)
                 }
                 if (livePlaying) {
                     val nextDurMs = player.duration.takeIf { d -> d != C.TIME_UNSET && d > 0L }
