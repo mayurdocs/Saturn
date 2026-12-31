@@ -64,7 +64,7 @@ import com.music.bitchord.data.model.AccountChannel
 import com.music.saturn.R
 import com.music.saturn.backend.ConnectedAccount
 import com.music.saturn.components.SaturnArtwork
-import com.music.saturn.components.SaturnBitChordIcons
+import com.music.saturn.components.SaturnPlayerIcons
 import com.music.saturn.components.StaggeredEntrance
 import com.music.saturn.components.pressScale
 
@@ -786,7 +786,7 @@ private fun ProfileActionRow(
         }
         if (showChevron) {
             Icon(
-                imageVector = SaturnBitChordIcons.ChevronRight,
+                imageVector = SaturnPlayerIcons.ChevronRight,
                 contentDescription = null,
                 tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.6f),
                 modifier = Modifier.size(16.dp),

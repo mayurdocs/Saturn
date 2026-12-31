@@ -26,7 +26,7 @@ import kotlinx.coroutines.launch
  * Bootstraps BitChord's complete InnerTubeX + PoToken + StreamResolver + Network stack
  * inside Saturn's process.
  */
-object BitChordBridge {
+object SaturnBridge {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 
     @Volatile

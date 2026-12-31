@@ -64,7 +64,10 @@ import kotlinx.coroutines.launch
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun SaturnApp() {
+fun SaturnApp(
+    deepLinkRequest: com.music.saturn.DeepLinkPlayRequest? = null,
+    onDeepLinkConsumed: () -> Unit = {},
+) {
     val settingsViewModel: SettingsViewModel = viewModel(factory = SettingsViewModel.Factory)
     val playerViewModel: PlayerViewModel = viewModel(factory = PlayerViewModel.Factory)
 
@@ -105,6 +108,13 @@ fun SaturnApp() {
             val extracted = extractDynamicAccent(context, currentSong.artworkUrl, currentSong.artworkRes)
             if (extracted != null) accentSeed = extracted
         }
+    }
+
+    // Play deep-linked song opened via "Play in Saturn" link on IG/FB/WhatsApp.
+    LaunchedEffect(deepLinkRequest?.nonce) {
+        val req = deepLinkRequest ?: return@LaunchedEffect
+        playerViewModel.playSongWithRadio(req.song)
+        onDeepLinkConsumed()
     }
 
     SaturnTheme(
@@ -287,6 +297,7 @@ fun SaturnApp() {
                     commentsState = commentsState,
                     songInfoState = songInfoState,
                     videoPlayer = playerViewModel.videoPlayer,
+                    artworkAccent = accentSeed,
                     isLiked = isCurrentLiked,
                     likedIds = likedSongIds,
                     userPlaylists = userPlaylists,
@@ -301,6 +312,7 @@ fun SaturnApp() {
                     onNext = playerViewModel::skipNext,
                     onPrevious = playerViewModel::skipPrevious,
                     onSeek = playerViewModel::seekTo,
+                    livePositionMs = playerViewModel::currentPositionMs,
                     onToggleShuffle = playerViewModel::toggleShuffle,
                     onCycleRepeat = playerViewModel::cycleRepeat,
                     onToggleRadio = playerViewModel::toggleRadio,
@@ -329,6 +341,10 @@ fun SaturnApp() {
                 val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
                 val accent = LocalDynamicAccent.current
                 val songLiked = target.id in likedSongIds
+                val downloadedIds by container.offlineDownloadStore.downloadedIds.collectAsStateWithLifecycle()
+                val downloadProgressMap by container.offlineDownloadStore.progressById.collectAsStateWithLifecycle()
+                val songDownloaded = target.id in downloadedIds
+                val songDlProgress = downloadProgressMap[target.id]
                 val sheetIsDark = MaterialTheme.colorScheme.background.luminance() < 0.5f
                 ModalBottomSheet(
                     onDismissRequest = { contextMenuSong = null },
@@ -344,6 +360,26 @@ fun SaturnApp() {
                         canGoToAlbum = target.albumId.isNotBlank() && target.albumId != "ytsingle",
                         canGoToArtist = target.artistId.isNotBlank(),
                         showRemoveFromQueue = false,
+                        isDownloaded = songDownloaded,
+                        downloadProgress = songDlProgress,
+                        onDownloadToggle = if (!target.isLocal && !target.videoId.isNullOrBlank()) {
+                            {
+                                when {
+                                    songDlProgress != null -> container.offlineDownloadStore.cancel(target.id)
+                                    songDownloaded -> container.offlineDownloadStore.remove(target.id)
+                                    else -> container.offlineDownloadStore.download(target) { res ->
+                                        val msg = res.fold(
+                                            onSuccess = { "Downloaded for offline listening" },
+                                            onFailure = { it.message ?: "Download failed" },
+                                        )
+                                        android.os.Handler(android.os.Looper.getMainLooper()).post {
+                                            android.widget.Toast.makeText(context, msg, android.widget.Toast.LENGTH_SHORT).show()
+                                        }
+                                    }
+                                }
+                                contextMenuSong = null
+                            }
+                        } else null,
                         onDismiss = { contextMenuSong = null },
                         onToggleLike = { playerViewModel.toggleLike(target) },
                         onPlayNext = {
@@ -440,6 +476,12 @@ fun SaturnApp() {
                         onCreatePlaylist = { title -> playerViewModel.createPlaylist(title, target) },
                     )
                 }
+            }
+
+            // One-time-per-day Apple-Keynote-style New Year 2027 veil (ONLY Dec 31 & Jan 1).
+            if (userProfile.hasCompletedOnboarding && !isExpanded && !showSignInWebView) {
+                val nyIsDark = MaterialTheme.colorScheme.background.luminance() < 0.5f
+                com.music.saturn.ui.home.NewYearWelcomeMoment(isDark = nyIsDark)
             }
         }
         }

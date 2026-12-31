@@ -273,6 +273,8 @@ class PlayerViewModel(
         engine.setSleepTimer(minutes)
     }
 
+    fun currentPositionMs(): Long = engine.currentPositionMs()
+
     private fun recordCurrent() {
         val song = engine.state.value.currentSong ?: return
         viewModelScope.launch { repository.recordPlayed(song) }

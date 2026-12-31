@@ -41,7 +41,7 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.unit.dp
-import com.music.saturn.components.SaturnBitChordIcons
+import com.music.saturn.components.SaturnPlayerIcons
 import com.music.saturn.components.pressScale
 import com.music.saturn.ui.theme.saturnLiquidGlass
 import kotlin.math.abs
@@ -51,10 +51,10 @@ enum class MainTab(
     val label: String,
     val icon: ImageVector,
 ) {
-    HOME(Routes.HOME, "Home", SaturnBitChordIcons.Home),
-    LIBRARY(Routes.LIBRARY, "Library", SaturnBitChordIcons.TabLibrary),
-    SETTINGS(Routes.SETTINGS, "Settings", SaturnBitChordIcons.Gear),
-    SEARCH(Routes.SEARCH, "Search", SaturnBitChordIcons.TabSearch),
+    HOME(Routes.HOME, "Home", SaturnPlayerIcons.Home),
+    LIBRARY(Routes.LIBRARY, "Library", SaturnPlayerIcons.TabLibrary),
+    SETTINGS(Routes.SETTINGS, "Settings", SaturnPlayerIcons.Gear),
+    SEARCH(Routes.SEARCH, "Search", SaturnPlayerIcons.TabSearch),
 }
 
 private val PRIMARY_PILL_TABS = listOf(MainTab.HOME, MainTab.LIBRARY, MainTab.SETTINGS)

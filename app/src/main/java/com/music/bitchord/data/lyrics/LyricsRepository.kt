@@ -166,16 +166,17 @@ object LyricsRepository {
         val searchTitle = title.forLyricsSearch()
         val searchArtist = artist.artistForLyricsSearch()
 
-        // Settled before anyone is asked for words, so every source that can
-        // name the recording does. What the caller knows beats what we worked
-        // out last time, and both beat asking again.
+        // Start ISRC identification in parallel so BetterLyrics, LyricsPlus,
+        // Unison, LRCLIB, KuGou and YouTube Music race immediately on t=0
+        // instead of stalling up to 2.5s behind BiniLyrics.identify().
         val known = isrc?.takeIf { it.isNotBlank() } ?: isrcs[videoId]
-        val hit = if (known == null) {
-            identify(videoId, searchTitle, searchArtist, durationMs, album, sequence)
+        val identifyDeferred: Deferred<BiniLyrics.Hit?>? = if (known == null && LyricsSource.BINI_LYRICS in sequence) {
+            async(Dispatchers.IO) {
+                identify(videoId, searchTitle, searchArtist, durationMs, album, sequence)
+            }
         } else {
             null
         }
-        val recording = known ?: hit?.isrc?.takeIf { it.isNotBlank() }
         val documents = SharedDocuments(this)
 
         // Genius is a plain text web scraper. To preserve bandwidth and avoid rate-limiting,
@@ -185,6 +186,9 @@ object LyricsRepository {
             source to async(Dispatchers.IO, start = startMode) {
                 onSourceStarted?.invoke(source)
                 try {
+                    val needsIdentify = source == LyricsSource.LRC_RED || source == LyricsSource.BINI_LYRICS
+                    val hit = if (needsIdentify) identifyDeferred?.await() else null
+                    val recording = known ?: hit?.isrc?.takeIf { it.isNotBlank() } ?: isrcs[videoId]
                     val found = fetch(
                         source,
                         videoId,
@@ -209,43 +213,119 @@ object LyricsRepository {
         }
 
         try {
-            pick(racing.map { (source, job) -> source to suspend { job.await() } }, prioritizeSyllableSync)
+            pick(
+                racing = racing.map { (source, job) -> source to suspend { job.await() } },
+                prioritizeSyllableSync = prioritizeSyllableSync,
+                durationMs = durationMs,
+            )
         } finally {
             // Whoever lost the race is no longer worth waiting on, and
             // coroutineScope will not return while they are still running.
             racing.forEach { it.second.cancel() }
+            identifyDeferred?.cancel()
             documents.cancel()
         }
     }
 
+    /** Quality tier ordered from worst (plain) to best (full syllable-synced TTML). */
+    internal enum class SyncTier(val rank: Int) {
+        PLAIN(0),
+        LINE_SYNC(1),
+        WORD_PARTIAL(2),
+        WORD_FULL(3),
+        SYLLABLE_FULL(4),
+    }
+
+    internal data class SyncScore(
+        val tier: SyncTier,
+        val coveragePercent: Int,
+        val hasDurationSanity: Boolean,
+        val lineCount: Int,
+        val hasLineEnds: Boolean,
+    ) : Comparable<SyncScore> {
+        override fun compareTo(other: SyncScore): Int {
+            val byTier = tier.rank.compareTo(other.tier.rank)
+            if (byTier != 0) return byTier
+            val bySanity = hasDurationSanity.compareTo(other.hasDurationSanity)
+            if (bySanity != 0) return bySanity
+            val byCoverage = coveragePercent.compareTo(other.coveragePercent)
+            if (byCoverage != 0) return byCoverage
+            val byEnds = hasLineEnds.compareTo(other.hasLineEnds)
+            if (byEnds != 0) return byEnds
+            return lineCount.compareTo(other.lineCount)
+        }
+    }
+
+    internal fun scoreLines(lines: List<LyricLine>, durationMs: Long): SyncScore? {
+        val sung = lines.filterNot { it.isGap || it.text.isBlank() }
+        if (sung.isEmpty()) return null
+        // Reject tiny bogus responses on full-length tracks.
+        if (durationMs > 60_000L && sung.size < 2) return null
+
+        val lastStartMs = sung.maxOf { it.timeMs }
+        val durationSanity = durationMs <= 0L || (lastStartMs in 0L..(durationMs + 30_000L))
+        val timedCount = sung.count { it.timeMs > 0L || it.words.isNotEmpty() || it.sungUntilMs != null }
+        val wordLines = sung.count { it.isWordSynced }
+        val syllableLines = sung.count { line -> line.words.any { it.syllables.size >= 2 } }
+        val hasEnds = sung.count { it.sungUntilMs != null && it.sungUntilMs > it.timeMs } >= (sung.size / 3).coerceAtLeast(1)
+
+        val syllablePct = (syllableLines * 100) / sung.size
+        val wordPct = (wordLines * 100) / sung.size
+        val timedPct = (timedCount * 100) / sung.size
+
+        return when {
+            syllablePct >= 35 && wordPct >= 70 -> SyncScore(SyncTier.SYLLABLE_FULL, wordPct, durationSanity, sung.size, hasEnds)
+            wordPct >= 60 -> SyncScore(SyncTier.WORD_FULL, wordPct, durationSanity, sung.size, hasEnds)
+            wordLines > 0 -> SyncScore(SyncTier.WORD_PARTIAL, wordPct, durationSanity, sung.size, hasEnds)
+            timedCount > 0 -> SyncScore(SyncTier.LINE_SYNC, timedPct, durationSanity, sung.size, hasEnds)
+            else -> SyncScore(SyncTier.PLAIN, 0, durationSanity, sung.size, hasEnds)
+        }
+    }
+
     /**
-     * The first word-synced result in [racing] order; failing that, the first
-     * line-synced one; failing that, the first plain one. Without
-     * [prioritizeSyllableSync], the first timed result wins outright.
+     * Picks the highest-accuracy synced lyrics across [racing] in priority order.
      *
-     * Plain and line-synced are kept apart: a plain result that happened to
-     * arrive first must not shadow a line-synced one further down the order.
+     * With [prioritizeSyllableSync] enabled:
+     * - Returns immediately on a sane [SyncTier.SYLLABLE_FULL] result (Apple Music TTML
+     *   / LyricsPlus v2 with real syllable splits).
+     * - Never lets a partial 1-line word-synced hit shadow a full syllable/word-synced
+     *   result from a sibling source.
+     * - Strictly keeps plain-text [LyricsSource.GENIUS] as a last-resort fallback.
      */
     internal suspend fun pick(
         racing: List<Pair<LyricsSource, suspend () -> Result?>>,
         prioritizeSyllableSync: Boolean,
+        durationMs: Long = 0L,
     ): Result? {
-        var lineSynced: Result? = null
-        var plain: Result? = null
+        var bestResult: Result? = null
+        var bestScore: SyncScore? = null
+
         for ((source, await) in racing) {
-            // If we already found a line-synced or better result, skip Genius completely
-            if ((lineSynced ?: plain) != null && source == LyricsSource.GENIUS) continue
+            // Skip lazy Genius scraper completely if anything usable already won.
+            if (bestResult != null && source == LyricsSource.GENIUS) continue
 
             val found = runCatching { await() }.getOrNull() ?: continue
-            if (found.lines.any { it.isWordSynced }) return found
-            if (found.lines.any { it.timeMs > 0 }) {
-                if (!prioritizeSyllableSync) return found
-                if (lineSynced == null) lineSynced = found
-            } else if (plain == null) {
-                plain = found
+            val score = scoreLines(found.lines, durationMs) ?: continue
+
+            if (!prioritizeSyllableSync) {
+                if (score.tier.rank >= SyncTier.LINE_SYNC.rank) return found
+                if (bestResult == null) {
+                    bestResult = found
+                    bestScore = score
+                }
+                continue
+            }
+
+            if (bestScore == null || score > bestScore) {
+                bestResult = found
+                bestScore = score
+                // Full syllable-synced lyrics with valid duration bounds are peak quality — stop waiting!
+                if (score.tier == SyncTier.SYLLABLE_FULL && score.hasDurationSanity) {
+                    return found
+                }
             }
         }
-        return lineSynced ?: plain
+        return bestResult
     }
 
     private suspend fun fetch(

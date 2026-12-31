@@ -1,6 +1,6 @@
 package com.music.saturn.provider
 
-import com.music.saturn.backend.BitChordMusicRepository
+import com.music.saturn.backend.SaturnMusicRepository
 import com.music.saturn.backend.SaturnAccountStore
 import com.music.saturn.data.integration.HomeFeed
 import com.music.saturn.domain.model.Song
@@ -47,7 +47,7 @@ interface MusicProvider {
 }
 
 class GuestMusicProvider(
-    private val repository: BitChordMusicRepository,
+    private val repository: SaturnMusicRepository,
 ) : MusicProvider {
     override val kind: ProviderKind = ProviderKind.GUEST
 
@@ -68,7 +68,7 @@ class GuestMusicProvider(
 }
 
 class YouTubeMusicProvider(
-    private val repository: BitChordMusicRepository,
+    private val repository: SaturnMusicRepository,
 ) : MusicProvider {
     override val kind: ProviderKind = ProviderKind.YOUTUBE_MUSIC
 
@@ -90,7 +90,7 @@ class YouTubeMusicProvider(
  * Automatically switches between [GuestMusicProvider] and [YouTubeMusicProvider] as sign-in changes.
  */
 class MusicProviderRegistry(
-    private val repository: BitChordMusicRepository,
+    private val repository: SaturnMusicRepository,
     private val accountStore: SaturnAccountStore,
 ) {
     val guestProvider: MusicProvider = GuestMusicProvider(repository)

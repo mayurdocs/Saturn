@@ -235,13 +235,21 @@ class YouTubeHistoryReporter(
         session.initJob = scope.launch {
             try {
                 if (Innertube.cookie.isNullOrBlank()) return@launch
-                val sts = runCatching { StreamResolver.signatureTimestamp(session.videoId) }.getOrNull()
-                val tracking = runCatching { Innertube.playbackTracking(session.videoId, sts) }
+                var sts = runCatching { StreamResolver.signatureTimestamp(session.videoId) }.getOrNull()
+                var tracking = runCatching { Innertube.playbackTracking(session.videoId, sts) }
                     .onFailure {
                         if (it is CancellationException) throw it
                         logW("playbackTracking failed for ${session.videoId}: ${it.javaClass.simpleName}")
                     }
                     .getOrNull()
+                if (tracking == null) {
+                    // YouTube may have rolled base.js; retry once with a fresh signatureTimestamp.
+                    StreamResolver.invalidateSignatureTimestamp()
+                    sts = runCatching { StreamResolver.signatureTimestamp(session.videoId, forceRefresh = true) }.getOrNull()
+                    if (sts != null) {
+                        tracking = runCatching { Innertube.playbackTracking(session.videoId, sts) }.getOrNull()
+                    }
+                }
                 if (tracking == null) {
                     logW("no playbackTracking returned for ${session.videoId} (sts=${sts ?: "none"})")
                     return@launch

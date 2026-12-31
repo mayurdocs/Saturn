@@ -29,8 +29,8 @@ val hasReleaseSigning = !releaseStorePath.isNullOrBlank() &&
 
 val stagingUpdateUrl: String = (project.findProperty("saturnStagingUpdateUrl") as String?)?.trim().orEmpty()
 val safeStagingUpdateUrl: String = stagingUpdateUrl.replace("\\", "\\\\").replace("\"", "\\\"")
-val effectiveVersionName: String = (project.findProperty("saturnVersionName") as String?)?.trim()?.takeIf { it.isNotEmpty() } ?: "1.0.2"
-val effectiveVersionCode: Int = (project.findProperty("saturnVersionCode") as String?)?.trim()?.toIntOrNull() ?: 3
+val effectiveVersionName: String = (project.findProperty("saturnVersionName") as String?)?.trim()?.takeIf { it.isNotEmpty() } ?: "1.0.3"
+val effectiveVersionCode: Int = (project.findProperty("saturnVersionCode") as String?)?.trim()?.toIntOrNull() ?: 4
 
 android {
     namespace = "com.music.saturn"

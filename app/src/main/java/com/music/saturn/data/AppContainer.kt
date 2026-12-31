@@ -4,11 +4,11 @@ import android.content.Context
 import androidx.annotation.OptIn
 import androidx.media3.common.util.UnstableApi
 import androidx.room.Room
-import com.music.saturn.backend.BitChordAudioCache
-import com.music.saturn.backend.BitChordBridge
-import com.music.saturn.backend.BitChordDatabase
-import com.music.saturn.backend.BitChordMedia3Engine
-import com.music.saturn.backend.BitChordMusicRepository
+import com.music.saturn.backend.SaturnAudioCache
+import com.music.saturn.backend.SaturnBridge
+import com.music.saturn.backend.SaturnDatabase
+import com.music.saturn.backend.SaturnMedia3Engine
+import com.music.saturn.backend.SaturnMusicRepository
 import com.music.saturn.backend.LocalMusicStore
 import com.music.saturn.backend.SaturnRecommendationBrain
 import com.music.saturn.backend.SubscribedArtistsStore
@@ -33,12 +33,12 @@ class AppContainer(context: Context) {
     private val applicationScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 
     init {
-        BitChordBridge.init(appContext)
+        SaturnBridge.init(appContext)
     }
 
-    val database: BitChordDatabase = Room.databaseBuilder(
+    val database: SaturnDatabase = Room.databaseBuilder(
         appContext,
-        BitChordDatabase::class.java,
+        SaturnDatabase::class.java,
         "saturn_bitchord.db",
     ).fallbackToDestructiveMigration(true).build()
 
@@ -46,7 +46,7 @@ class AppContainer(context: Context) {
     val accountStore = com.music.saturn.backend.SaturnAccountStore(appContext)
     val userPlaylistStore = UserPlaylistStore(appContext)
     val subscribedArtistsStore = SubscribedArtistsStore(appContext)
-    private val repositoryImpl = BitChordMusicRepository(
+    private val repositoryImpl = SaturnMusicRepository(
         database = database,
         playlistStore = userPlaylistStore,
         subscribedArtistsStore = subscribedArtistsStore,
@@ -57,19 +57,57 @@ class AppContainer(context: Context) {
     val providerRegistry = MusicProviderRegistry(repositoryImpl, accountStore)
     val settingsRepository: SettingsRepository = DataStoreSettingsRepository(appContext)
 
-    val audioCache = BitChordAudioCache(appContext)
+    val audioCache = SaturnAudioCache(appContext)
+    val offlineDownloadStore = com.music.saturn.backend.OfflineDownloadStore(appContext)
     val updateManager = AppUpdateManager(appContext)
     val localMusicStore = LocalMusicStore(appContext)
 
-    val playbackEngine: PlaybackEngine = BitChordMedia3Engine(
+    val playbackEngine: PlaybackEngine = SaturnMedia3Engine(
         context = appContext,
         repository = repositoryImpl,
         settingsRepository = settingsRepository,
         audioCache = audioCache,
         brain = recommendationBrain,
+        offlineDownloadStore = offlineDownloadStore,
     )
 
     init {
+        subscribedArtistsStore.onRemoteSubscribeChange = { channelId, subscribed ->
+            if (!com.music.bitchord.data.innertube.Innertube.cookie.isNullOrBlank()) {
+                com.music.bitchord.data.innertube.Innertube.setSubscribed(channelId, subscribed)
+            }
+        }
+        userPlaylistStore.onRemoteCreate = { title, description, videoIds ->
+            if (!com.music.bitchord.data.innertube.Innertube.cookie.isNullOrBlank()) {
+                com.music.bitchord.data.innertube.Innertube.createPlaylist(
+                    title = title,
+                    privacy = com.music.bitchord.data.model.PlaylistPrivacy.PRIVATE,
+                    description = description,
+                    videoIds = videoIds,
+                )
+            } else null
+        }
+        userPlaylistStore.onRemoteRename = { remoteId, title ->
+            if (!com.music.bitchord.data.innertube.Innertube.cookie.isNullOrBlank()) {
+                com.music.bitchord.data.innertube.Innertube.renamePlaylist(remoteId, title)
+            }
+        }
+        userPlaylistStore.onRemoteDelete = { remoteId ->
+            if (!com.music.bitchord.data.innertube.Innertube.cookie.isNullOrBlank()) {
+                com.music.bitchord.data.innertube.Innertube.deletePlaylist(remoteId)
+            }
+        }
+        userPlaylistStore.onRemoteAddSong = { remoteId, videoId ->
+            if (!com.music.bitchord.data.innertube.Innertube.cookie.isNullOrBlank()) {
+                com.music.bitchord.data.innertube.Innertube.addToPlaylist(remoteId, listOf(videoId))[videoId]
+            } else null
+        }
+        userPlaylistStore.onRemoteRemoveSong = { remoteId, videoId, setVideoId ->
+            if (!com.music.bitchord.data.innertube.Innertube.cookie.isNullOrBlank()) {
+                com.music.bitchord.data.innertube.Innertube.removeFromPlaylist(remoteId, listOf(videoId to setVideoId))
+            }
+        }
+
         applicationScope.launch {
             repositoryImpl.warmUp()
             // Silently sync liked songs, playlists & history when a YouTube Music account is connected.
@@ -87,7 +125,7 @@ class AppContainer(context: Context) {
     }
 
     fun onAccountSessionChanged(isSignedIn: Boolean) {
-        (playbackEngine as? BitChordMedia3Engine)?.onAccountSessionChanged()
+        (playbackEngine as? SaturnMedia3Engine)?.onAccountSessionChanged()
         repositoryImpl.onAccountSessionChanged()
         providerRegistry.onAccountChanged(isSignedIn)
     }

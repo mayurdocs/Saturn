@@ -1,3 +1,9 @@
 <resources>
     <string name="app_name">Saturn</string>
+    <string name="widget_description">Apple Music-inspired Now Playing controls for Saturn.</string>
+    <string name="widget_idle_subtitle">Tap to open Saturn</string>
+    <string name="widget_artwork_desc">Album artwork</string>
+    <string name="widget_prev_desc">Previous track</string>
+    <string name="widget_play_pause_desc">Play or pause</string>
+    <string name="widget_next_desc">Next track</string>
 </resources>

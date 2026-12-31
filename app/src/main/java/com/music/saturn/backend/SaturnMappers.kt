@@ -21,7 +21,7 @@ import com.music.saturn.domain.model.SongArtist
 /**
  * Clean mappers between BitChord's domain models and Saturn's untouched frontend models.
  */
-object BitChordMappers {
+object SaturnMappers {
     val FALLBACK_ART: Int = R.drawable.art_cosmos
 
     fun songId(videoId: String): String = "yt:$videoId"

@@ -442,7 +442,7 @@ class SaturnAccountStore(context: Context) {
     suspend fun syncAccountHistoryIntoBrain(brain: SaturnRecommendationBrain): Int = withContext(Dispatchers.IO) {
         if (Innertube.cookie.isNullOrBlank()) return@withContext 0
         val history = runCatching { YtMusicRepository.history().getOrDefault(emptyList()) }.getOrDefault(emptyList())
-        val mapped = history.mapNotNull { BitChordMappers.toSaturnSong(it) }
+        val mapped = history.mapNotNull { SaturnMappers.toSaturnSong(it) }
         brain.seedFromHistory(mapped)
         mapped.size
     }

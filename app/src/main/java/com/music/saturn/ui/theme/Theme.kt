@@ -147,7 +147,7 @@ fun SaturnTheme(
  * Computes a deep, jewel-toned Dynamic background color so cards, artwork, and crisp white text
  * stand out cleanly ("ubhar ke dikhein") without washing out monochrome covers into flat gray.
  */
-private fun dynamicBackgroundFor(seed: Color): Color {
+fun dynamicBackgroundFor(seed: Color): Color {
     val argb = android.graphics.Color.argb(
         255,
         (seed.red * 255f).toInt().coerceIn(0, 255),

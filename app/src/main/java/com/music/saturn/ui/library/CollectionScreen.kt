@@ -73,7 +73,7 @@ import com.music.bitchord.data.model.artworkAt
 import com.music.saturn.components.EmptyState
 import com.music.saturn.components.LikeButton
 import com.music.saturn.components.SaturnArtwork
-import com.music.saturn.components.SaturnBitChordIcons
+import com.music.saturn.components.SaturnPlayerIcons
 import com.music.saturn.components.SaturnCapsule
 import com.music.saturn.components.SaturnMotion
 import com.music.saturn.components.ShimmerBox
@@ -300,7 +300,7 @@ private fun AppleCollectionContent(
                             contentAlignment = Alignment.Center,
                         ) {
                             Icon(
-                                imageVector = SaturnBitChordIcons.StarFilled,
+                                imageVector = SaturnPlayerIcons.StarFilled,
                                 contentDescription = null,
                                 tint = Color.White,
                                 modifier = Modifier.size(86.dp),
@@ -429,7 +429,7 @@ private fun AppleCollectionContent(
         if (collection.songs.isEmpty()) {
             item(key = "col-empty") {
                 EmptyState(
-                    icon = if (collection.id == "liked") SaturnBitChordIcons.Star else Icons.Rounded.MusicNote,
+                    icon = if (collection.id == "liked") SaturnPlayerIcons.Star else Icons.Rounded.MusicNote,
                     title = if (collection.id == "liked") "No Favorite Songs Yet" else "No Songs Yet",
                     message = if (collection.id == "liked") {
                         "Tap the star on any song and it will appear here."

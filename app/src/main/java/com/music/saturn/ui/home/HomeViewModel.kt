@@ -7,7 +7,7 @@ import androidx.lifecycle.viewmodel.initializer
 import androidx.lifecycle.viewmodel.viewModelFactory
 import com.music.saturn.R
 import com.music.saturn.SaturnApplication
-import com.music.saturn.backend.BitChordMusicRepository
+import com.music.saturn.backend.SaturnMusicRepository
 import com.music.saturn.backend.SaturnRecommendationBrain
 import com.music.saturn.data.integration.HomeFeed
 import com.music.saturn.data.integration.RecommendationSource
@@ -40,6 +40,11 @@ data class HomeUiState(
     val speedDialSongs: List<Song> = emptyList(),
     val heroSongs: List<Song> = emptyList(),
     val quickPicks: List<Song> = emptyList(),
+    val listenAgain: List<Song> = emptyList(),
+    val coversAndRemixes: List<Song> = emptyList(),
+    val trendingSongs: List<Song> = emptyList(),
+    val albumsForYou: List<Album> = emptyList(),
+    val musicVideos: List<Song> = emptyList(),
     val likedSongIds: Set<String> = emptySet(),
     val continueListening: List<ContinueListeningItemUi> = emptyList(),
     val madeForYou: List<EditorialMix> = emptyList(),
@@ -83,7 +88,7 @@ class HomeViewModel(
         // Instantly paint last persisted HomeFeed snapshot only on initial empty state
         // and only when it matches the live account mode. Subsequent refreshes happen
         // strictly on manual pull-to-refresh.
-        val bcRepo = repository as? BitChordMusicRepository
+        val bcRepo = repository as? SaturnMusicRepository
         val initialSignedIn = accountStore?.account?.value?.isSignedIn
             ?: bcRepo?.isSignedInNow()
             ?: false
@@ -121,7 +126,7 @@ class HomeViewModel(
                             mood.value = "All"
                             feed.value = null
                             error.value = null
-                            (repository as? BitChordMusicRepository)?.onAccountSessionChanged()
+                            (repository as? SaturnMusicRepository)?.onAccountSessionChanged()
                             load(forceRefresh = true)
                         }
                     }
@@ -257,26 +262,18 @@ class HomeViewModel(
             f?.source == RecommendationSource.YOUTUBE_MUSIC_CACHED
         // Guest mode enforces official-audio-only filtering; connected YouTube Music mode
         // preserves YouTube Music's own personalized recommendations verbatim.
-        val officialRecents = recents.filter { BitChordMusicRepository.isOfficialAudioSong(it) }
-        val hero = if (isConnectedSource) {
-            f.heroSongs
-        } else {
-            f?.heroSongs.orEmpty()
-                .filter { BitChordMusicRepository.isOfficialAudioSong(it) }
-                .ifEmpty { if (isLoading) officialRecents.take(12) else emptyList() }
-        }
-        val quick = if (isConnectedSource) {
-            f.quickPicks
-        } else {
-            f?.quickPicks.orEmpty()
-                .filter { BitChordMusicRepository.isOfficialAudioSong(it) }
-                .ifEmpty { if (isLoading) officialRecents else emptyList() }
-        }
-        val speedDial = when {
-            isConnectedSource -> (hero.take(10) + quick).distinctBy { it.id }.take(16)
-            remote.mood == "All" -> (hero.take(10) + officialRecents.take(4) + quick).distinctBy { it.id }.take(16)
-            else -> (hero + quick).distinctBy { it.id }.take(16)
-        }
+        val officialRecents = recents.filter { SaturnMusicRepository.isOfficialAudioSong(it) }
+        val hero = f?.heroSongs.orEmpty()
+            .ifEmpty { if (isLoading && !isConnectedSource) officialRecents.take(12) else emptyList() }
+        val quick = f?.quickPicks.orEmpty()
+            .ifEmpty { if (isLoading && !isConnectedSource) officialRecents else emptyList() }
+        val listenAgain = f?.listenAgain.orEmpty()
+            .ifEmpty { if (!isConnectedSource) officialRecents.take(16) else emptyList() }
+        val coversAndRemixes = f?.coversAndRemixes.orEmpty()
+        val trendingSongs = f?.trendingSongs.orEmpty()
+        val albumsForYou = f?.albumsForYou.orEmpty().ifEmpty { f?.albums.orEmpty() }
+        val musicVideos = f?.musicVideos.orEmpty()
+        val speedDial = (hero.take(10) + quick).distinctBy { it.id }.take(16)
         val timeBucket = brain?.currentTimeBucketLabel().orEmpty()
         val effectiveSource = f?.source ?: if (accountStore?.account?.value?.isSignedIn == true) {
             RecommendationSource.YOUTUBE_MUSIC
@@ -293,6 +290,11 @@ class HomeViewModel(
             speedDialSongs = speedDial,
             heroSongs = hero,
             quickPicks = quick,
+            listenAgain = listenAgain,
+            coversAndRemixes = coversAndRemixes,
+            trendingSongs = trendingSongs,
+            albumsForYou = albumsForYou,
+            musicVideos = musicVideos,
             likedSongIds = likedIds,
             continueListening = continuing,
             madeForYou = playlists.take(6).map { playlist ->

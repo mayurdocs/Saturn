@@ -190,7 +190,7 @@ interface CachedLyricsDao {
     version = 1,
     exportSchema = false,
 )
-abstract class BitChordDatabase : RoomDatabase() {
+abstract class SaturnDatabase : RoomDatabase() {
     abstract fun likedSongsDao(): LikedSongsDao
     abstract fun recentSongsDao(): RecentSongsDao
     abstract fun recentSearchesDao(): RecentSearchesDao

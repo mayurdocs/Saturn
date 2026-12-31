@@ -6,7 +6,7 @@ import androidx.media3.session.MediaSession
 import androidx.media3.session.MediaSessionService
 import com.music.saturn.MainActivity
 import com.music.saturn.SaturnApplication
-import com.music.saturn.backend.BitChordMedia3Engine
+import com.music.saturn.backend.SaturnMedia3Engine
 
 /**
  * Foreground MediaSessionService exposing BitChord's playback engine to notifications,
@@ -18,7 +18,7 @@ class PlaybackService : MediaSessionService() {
 
     override fun onCreate() {
         super.onCreate()
-        val engine = (application as? SaturnApplication)?.container?.playbackEngine as? BitChordMedia3Engine
+        val engine = (application as? SaturnApplication)?.container?.playbackEngine as? SaturnMedia3Engine
             ?: return
         val sessionActivity = PendingIntent.getActivity(
             this,
@@ -40,7 +40,7 @@ class PlaybackService : MediaSessionService() {
 
     override fun onDestroy() {
         (application as? SaturnApplication)?.container?.playbackEngine
-            ?.let { it as? BitChordMedia3Engine }
+            ?.let { it as? SaturnMedia3Engine }
             ?.onSessionPlayerChanged = null
         mediaSession?.release()
         mediaSession = null

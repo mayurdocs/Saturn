@@ -38,6 +38,7 @@ import androidx.compose.material.icons.rounded.Favorite
 import androidx.compose.material.icons.rounded.FavoriteBorder
 import androidx.compose.material.icons.rounded.History
 import androidx.compose.material.icons.rounded.Person
+import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Waves
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
@@ -91,7 +92,7 @@ import com.music.saturn.components.AlbumCard
 import com.music.saturn.components.ArtistCircle
 import com.music.saturn.components.EmptyState
 import com.music.saturn.components.SaturnArtwork
-import com.music.saturn.components.SaturnBitChordIcons
+import com.music.saturn.components.SaturnPlayerIcons
 import com.music.saturn.components.SaturnCapsule
 import com.music.saturn.components.songClickable
 import com.music.saturn.components.SaturnMotion
@@ -111,6 +112,7 @@ import com.music.saturn.domain.model.Song
 fun HomeScreen(
     state: HomeUiState,
     onSongClick: (Song, List<Song>) -> Unit,
+    onVideoClick: (Song) -> Unit = { onSongClick(it, listOf(it)) },
     onStartMix: (Song) -> Unit = { onSongClick(it, listOf(it)) },
     onToggleLike: (String) -> Unit,
     onSelectMood: (String) -> Unit = {},
@@ -227,14 +229,14 @@ fun HomeScreen(
                 }
             }
 
-            // 2) Recently Played clean square carousel.
-            if (state.recentlyPlayed.isNotEmpty()) {
-                item(key = "home-recent") {
+            // 2) Listen Again (live YouTube Music history shelf / local recents when logged out).
+            if (state.listenAgain.isNotEmpty()) {
+                item(key = "home-listen-again") {
                     StaggeredEntrance(index = 1) {
-                        RecentlyPlayedShelf(
-                            songs = state.recentlyPlayed,
-                            onSongClick = { song -> onSongClick(song, state.recentlyPlayed) },
-                            onSeeAll = onOpenLibrary,
+                        SquareSongShelf(
+                            title = "Listen Again",
+                            songs = state.listenAgain,
+                            onSongClick = { song -> onSongClick(song, state.listenAgain) },
                             modifier = Modifier.padding(top = 28.dp),
                         )
                     }
@@ -252,16 +254,77 @@ fun HomeScreen(
                             onStartMix = onStartMix,
                             onPlayAll = { onSongClick(state.quickPicks.first(), state.quickPicks) },
                             onToggleLike = onToggleLike,
+                            title = "Quick Picks",
                             modifier = Modifier.padding(top = 28.dp),
                         )
                     }
                 }
             }
 
-            // 4) Continue Listening cards with sleek hairline progress.
+            // 4) Covers and Remixes square song carousel.
+            if (state.coversAndRemixes.isNotEmpty()) {
+                item(key = "home-covers-remixes") {
+                    StaggeredEntrance(index = 3) {
+                        SquareSongShelf(
+                            title = "Covers and Remixes",
+                            songs = state.coversAndRemixes,
+                            onSongClick = { song -> onSongClick(song, state.coversAndRemixes) },
+                            modifier = Modifier.padding(top = 28.dp),
+                        )
+                    }
+                }
+            }
+
+            // 5) Trending Songs for You 4-row horizontal paging song list.
+            if (state.trendingSongs.isNotEmpty()) {
+                item(key = "home-trending-songs") {
+                    StaggeredEntrance(index = 4) {
+                        QuickPicksSection(
+                            songs = state.trendingSongs,
+                            likedIds = state.likedSongIds,
+                            onSongClick = { song -> onSongClick(song, state.trendingSongs) },
+                            onStartMix = onStartMix,
+                            onPlayAll = { onSongClick(state.trendingSongs.first(), state.trendingSongs) },
+                            onToggleLike = onToggleLike,
+                            title = "Trending Songs for You",
+                            modifier = Modifier.padding(top = 28.dp),
+                        )
+                    }
+                }
+            }
+
+            // 6) Albums for You clean square album shelf.
+            if (state.albumsForYou.isNotEmpty()) {
+                item(key = "home-albums-for-you") {
+                    StaggeredEntrance(index = 5) {
+                        AlbumsShelf(
+                            title = "Albums for You",
+                            albums = state.albumsForYou,
+                            onAlbumClick = { album -> onOpenCollection("album", album.id) },
+                            modifier = Modifier.padding(top = 28.dp),
+                        )
+                    }
+                }
+            }
+
+            // 7) Music Videos for You sleek 16:9 video carousel.
+            if (state.musicVideos.isNotEmpty()) {
+                item(key = "home-music-videos") {
+                    StaggeredEntrance(index = 6) {
+                        MusicVideosShelf(
+                            title = "Music Videos for You",
+                            videos = state.musicVideos,
+                            onVideoClick = onVideoClick,
+                            modifier = Modifier.padding(top = 28.dp),
+                        )
+                    }
+                }
+            }
+
+            // 8) Continue Listening cards with sleek hairline progress.
             if (state.continueListening.isNotEmpty()) {
                 item(key = "home-continue") {
-                    StaggeredEntrance(index = 3) {
+                    StaggeredEntrance(index = 7) {
                         ContinueListeningSection(
                             items = state.continueListening,
                             onSongClick = { item ->
@@ -273,10 +336,10 @@ fun HomeScreen(
                 }
             }
 
-            // 5) Made for You / Mixed for You square cards.
+            // 9) Made for You / Mixed for You square cards.
             if (state.madeForYou.isNotEmpty()) {
                 item(key = "home-mixes") {
-                    StaggeredEntrance(index = 4) {
+                    StaggeredEntrance(index = 8) {
                         MixesShelf(
                             title = "Made for You",
                             mixes = state.madeForYou,
@@ -287,38 +350,10 @@ fun HomeScreen(
                 }
             }
 
-            // 6) Picked for You square song carousel.
-            if (state.heroSongs.isNotEmpty()) {
-                item(key = "home-recommended") {
-                    StaggeredEntrance(index = 5) {
-                        SquareSongShelf(
-                            title = "Stations",
-                            songs = state.heroSongs.drop(6).ifEmpty { state.heroSongs },
-                            onSongClick = { song -> onSongClick(song, state.heroSongs) },
-                            modifier = Modifier.padding(top = 30.dp),
-                        )
-                    }
-                }
-            }
-
-            // 7) New Releases & Albums.
-            if (state.heavyRotation.isNotEmpty()) {
-                item(key = "home-albums") {
-                    StaggeredEntrance(index = 6) {
-                        AlbumsShelf(
-                            title = "New Releases",
-                            albums = state.heavyRotation,
-                            onAlbumClick = { album -> onOpenCollection("album", album.id) },
-                            modifier = Modifier.padding(top = 30.dp),
-                        )
-                    }
-                }
-            }
-
-            // 8) Artists circular portraits.
+            // 10) Artists circular portraits.
             if (state.artistMixes.isNotEmpty()) {
                 item(key = "home-artists") {
-                    StaggeredEntrance(index = 7) {
+                    StaggeredEntrance(index = 9) {
                         ArtistsShelf(
                             title = "Favorite Artists",
                             artists = state.artistMixes,
@@ -329,10 +364,10 @@ fun HomeScreen(
                 }
             }
 
-            // 9) Non-stop Radio cards.
+            // 11) Non-stop Radio cards.
             if (state.radio.isNotEmpty()) {
                 item(key = "home-radio") {
-                    StaggeredEntrance(index = 8) {
+                    StaggeredEntrance(index = 10) {
                         RadioShelf(
                             stations = state.radio,
                             onStationClick = { station -> onOpenCollection("radio", station.id) },
@@ -342,7 +377,7 @@ fun HomeScreen(
                 }
             }
 
-            if (state.recentlyPlayed.isEmpty()) {
+            if (state.recentlyPlayed.isEmpty() && state.listenAgain.isEmpty()) {
                 item(key = "home-recent-empty") {
                     RecentEmptyHint(modifier = Modifier.padding(top = 30.dp))
                 }
@@ -699,6 +734,7 @@ private fun QuickPicksSection(
     onStartMix: (Song) -> Unit,
     onPlayAll: () -> Unit,
     onToggleLike: (String) -> Unit,
+    title: String = "Quick Picks",
     modifier: Modifier = Modifier,
 ) {
     val screenWidth = LocalConfiguration.current.screenWidthDp.dp
@@ -713,7 +749,7 @@ private fun QuickPicksSection(
             verticalAlignment = Alignment.CenterVertically,
         ) {
             Text(
-                text = "Quick Picks",
+                text = title,
                 fontSize = 21.sp,
                 fontWeight = FontWeight.Bold,
                 letterSpacing = (-0.4).sp,
@@ -838,7 +874,7 @@ private fun AppleQuickPickRow(
                 contentAlignment = Alignment.Center,
             ) {
                 Icon(
-                    imageVector = SaturnBitChordIcons.MoreHoriz,
+                    imageVector = SaturnPlayerIcons.MoreHoriz,
                     contentDescription = "More options",
                     tint = MaterialTheme.colorScheme.onSurfaceVariant,
                     modifier = Modifier.size(19.dp),
@@ -904,7 +940,7 @@ private fun ContinueListeningSection(
     modifier: Modifier = Modifier,
 ) {
     Column(modifier = modifier.fillMaxWidth()) {
-        AppleSectionHeader(title = "Listen Again")
+        AppleSectionHeader(title = "Continue Listening")
         Spacer(Modifier.height(12.dp))
         LazyRow(
             contentPadding = PaddingValues(horizontal = 20.dp),
@@ -964,6 +1000,112 @@ private fun ContinueListeningSection(
                     Text(
                         text = item.song.artistName,
                         fontSize = 12.sp,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun MusicVideosShelf(
+    title: String,
+    videos: List<Song>,
+    onVideoClick: (Song) -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    Column(modifier = modifier.fillMaxWidth()) {
+        AppleSectionHeader(title = title)
+        Spacer(Modifier.height(12.dp))
+        LazyRow(
+            contentPadding = PaddingValues(horizontal = 20.dp),
+            horizontalArrangement = Arrangement.spacedBy(14.dp),
+        ) {
+            items(
+                items = videos,
+                key = { "mv-${it.id}" },
+            ) { video ->
+                val interaction = remember { MutableInteractionSource() }
+                Column(
+                    modifier = Modifier
+                        .width(248.dp)
+                        .pressScale(interaction, 0.96f)
+                        .songClickable(
+                            song = video,
+                            interactionSource = interaction,
+                            boundedRipple = false,
+                        ) { onVideoClick(video) },
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .aspectRatio(16f / 9f)
+                            .clip(RoundedCornerShape(14.dp))
+                            .border(
+                                0.6.dp,
+                                MaterialTheme.colorScheme.onBackground.copy(alpha = 0.10f),
+                                RoundedCornerShape(14.dp),
+                            ),
+                    ) {
+                        SaturnArtwork(
+                            artworkRes = video.artworkRes,
+                            artworkUrl = video.artworkUrl,
+                            contentDescription = video.title,
+                            shape = RoundedCornerShape(14.dp),
+                            contentScale = ContentScale.Crop,
+                            artworkPx = HEADER_ART_PX,
+                            largeFallback = true,
+                            modifier = Modifier.fillMaxSize(),
+                        )
+                        Box(
+                            modifier = Modifier
+                                .align(Alignment.Center)
+                                .size(42.dp)
+                                .clip(CircleShape)
+                                .background(Color.Black.copy(alpha = 0.56f))
+                                .border(0.6.dp, Color.White.copy(alpha = 0.28f), CircleShape),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.PlayArrow,
+                                contentDescription = "Play video",
+                                tint = Color.White,
+                                modifier = Modifier.size(24.dp),
+                            )
+                        }
+                        if (video.durationSeconds > 0) {
+                            Box(
+                                modifier = Modifier
+                                    .align(Alignment.BottomEnd)
+                                    .padding(8.dp)
+                                    .clip(RoundedCornerShape(6.dp))
+                                    .background(Color.Black.copy(alpha = 0.68f))
+                                    .padding(horizontal = 6.dp, vertical = 2.dp),
+                            ) {
+                                Text(
+                                    text = "${video.durationSeconds / 60}:${"%02d".format(video.durationSeconds % 60)}",
+                                    fontSize = 11.sp,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = Color.White,
+                                )
+                            }
+                        }
+                    }
+                    Spacer(Modifier.height(8.dp))
+                    Text(
+                        text = video.title,
+                        fontSize = 14.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        color = MaterialTheme.colorScheme.onBackground,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                    Text(
+                        text = video.artistName,
+                        fontSize = 12.5.sp,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
@@ -1208,7 +1350,7 @@ private fun RadioShelf(
                             verticalAlignment = Alignment.CenterVertically,
                         ) {
                             Icon(
-                                imageVector = SaturnBitChordIcons.Waveform,
+                                imageVector = SaturnPlayerIcons.Waveform,
                                 contentDescription = null,
                                 tint = Color.White,
                                 modifier = Modifier.size(11.dp),
@@ -1301,7 +1443,7 @@ private fun AppleSectionHeader(
         if (onAction != null) {
             Spacer(Modifier.width(4.dp))
             Icon(
-                imageVector = SaturnBitChordIcons.ChevronRight,
+                imageVector = SaturnPlayerIcons.ChevronRight,
                 contentDescription = null,
                 tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.72f),
                 modifier = Modifier.size(18.dp),

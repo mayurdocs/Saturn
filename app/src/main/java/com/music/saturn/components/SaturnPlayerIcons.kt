@@ -14,7 +14,7 @@ import androidx.compose.ui.unit.dp
  * Exact icon geometry imported directly from BitChord's `BitChordIcons.kt` —
  * matching Apple Music / BitChord stroke weight, round caps, and optical tab bar sizing.
  */
-object SaturnBitChordIcons {
+object SaturnPlayerIcons {
     private const val STROKE = 2.2f
     private const val PLAYER_TOP_STROKE = 1.6f
     private val ink = SolidColor(Color.Black)

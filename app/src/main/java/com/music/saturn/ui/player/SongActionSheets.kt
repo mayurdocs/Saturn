@@ -30,6 +30,8 @@ import androidx.compose.material.icons.automirrored.rounded.PlaylistPlay
 import androidx.compose.material.icons.automirrored.rounded.QueueMusic
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.Album
+import androidx.compose.material.icons.rounded.Download
+import androidx.compose.material.icons.rounded.DownloadDone
 import androidx.compose.material.icons.rounded.Bedtime
 import androidx.compose.material.icons.rounded.Bookmark
 import androidx.compose.material.icons.rounded.BookmarkBorder
@@ -71,7 +73,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.music.saturn.backend.UserPlaylist
 import com.music.saturn.components.SaturnArtwork
-import com.music.saturn.components.SaturnBitChordIcons
+import com.music.saturn.components.SaturnPlayerIcons
 import com.music.saturn.components.SaturnIconButton
 import com.music.saturn.components.formatDuration
 import com.music.saturn.components.pressScale
@@ -111,6 +113,9 @@ fun SongActionsSheetContent(
     onOpenSleepTimer: (() -> Unit)? = null,
     playbackSpeed: PlaybackSpeedOption? = null,
     onPlaybackSpeedChange: ((PlaybackSpeedOption) -> Unit)? = null,
+    isDownloaded: Boolean = false,
+    downloadProgress: Float? = null,
+    onDownloadToggle: (() -> Unit)? = null,
 ) {
     val cardColor = Color.White.copy(alpha = 0.09f)
     val dividerColor = Color.White.copy(alpha = 0.08f)
@@ -175,7 +180,7 @@ fun SongActionsSheetContent(
                 contentAlignment = Alignment.Center,
             ) {
                 Icon(
-                    imageVector = if (isLiked) SaturnBitChordIcons.StarFilled else SaturnBitChordIcons.Star,
+                    imageVector = if (isLiked) SaturnPlayerIcons.StarFilled else SaturnPlayerIcons.Star,
                     contentDescription = if (isLiked) "Remove favorite" else "Favorite",
                     tint = if (isLiked) Color(0xFF1A1A1E) else Color.White,
                     modifier = Modifier.size(18.dp),
@@ -221,7 +226,7 @@ fun SongActionsSheetContent(
                 modifier = Modifier.weight(1f),
             )
             QuickActionTile(
-                icon = SaturnBitChordIcons.Share,
+                icon = SaturnPlayerIcons.Share,
                 label = "Share",
                 onClick = onShare,
                 modifier = Modifier.weight(1f),
@@ -239,32 +244,46 @@ fun SongActionsSheetContent(
         ) {
             AppleSheetRow(
                 label = "Create Station",
-                icon = SaturnBitChordIcons.Infinity,
+                icon = SaturnPlayerIcons.Infinity,
                 onClick = onStartMix,
             )
             HorizontalDivider(modifier = Modifier.padding(start = 18.dp), thickness = 0.5.dp, color = dividerColor)
             AppleSheetRow(
                 label = "Add to Queue",
-                icon = SaturnBitChordIcons.Queue,
+                icon = SaturnPlayerIcons.Queue,
                 onClick = onAddToQueue,
             )
             HorizontalDivider(modifier = Modifier.padding(start = 18.dp), thickness = 0.5.dp, color = dividerColor)
             AppleSheetRow(
                 label = if (isLiked) "Remove Favorite" else "Favorite",
-                icon = if (isLiked) SaturnBitChordIcons.StarFilled else SaturnBitChordIcons.Star,
+                icon = if (isLiked) SaturnPlayerIcons.StarFilled else SaturnPlayerIcons.Star,
                 onClick = onToggleLike,
             )
+            if (onDownloadToggle != null && !song.isLocal) {
+                HorizontalDivider(modifier = Modifier.padding(start = 18.dp), thickness = 0.5.dp, color = dividerColor)
+                val dlLabel = when {
+                    downloadProgress != null -> "Downloading ${(downloadProgress * 100).toInt()}%…"
+                    isDownloaded -> "Remove Download"
+                    else -> "Download for Offline"
+                }
+                val dlIcon = if (isDownloaded) Icons.Rounded.DownloadDone else Icons.Rounded.Download
+                AppleSheetRow(
+                    label = dlLabel,
+                    icon = dlIcon,
+                    onClick = onDownloadToggle,
+                )
+            }
             HorizontalDivider(modifier = Modifier.padding(start = 18.dp), thickness = 0.5.dp, color = dividerColor)
             AppleSheetRow(
                 label = "Spatial Audio",
-                icon = SaturnBitChordIcons.Waveform,
+                icon = SaturnPlayerIcons.Waveform,
                 onClick = onOpenOutput,
             )
             if (canGoToAlbum) {
                 HorizontalDivider(modifier = Modifier.padding(start = 18.dp), thickness = 0.5.dp, color = dividerColor)
                 AppleSheetRow(
                     label = "Go to Album",
-                    icon = SaturnBitChordIcons.AlbumsStack,
+                    icon = SaturnPlayerIcons.AlbumsStack,
                     onClick = onGoToAlbum,
                 )
             }
@@ -272,7 +291,7 @@ fun SongActionsSheetContent(
                 HorizontalDivider(modifier = Modifier.padding(start = 18.dp), thickness = 0.5.dp, color = dividerColor)
                 AppleSheetRow(
                     label = "Go to Artist",
-                    icon = SaturnBitChordIcons.ArtistMic,
+                    icon = SaturnPlayerIcons.ArtistMic,
                     onClick = onGoToArtist,
                 )
             }

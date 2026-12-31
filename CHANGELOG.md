@@ -2,6 +2,24 @@
 
 All notable changes to Saturn are documented in this file.
 
+## [1.0.3] — Silky Lyrics Engine, 9:16 Video Lyric Cards, Offline Downloads & Now Playing Widget
+
+### Added
+- **9:16 Floating Lyric Share Card & Video Export:** Spotify-style floating rounded card on a harmonious `9:16` Story canvas (`1080×1920` PNG and `720×1280` H.264 MP4 @ `60 fps` with `30 fps` fallback and matching AAC audio). Includes real Saturn logo & wordmark, unlimited lyric line selection with smooth internal auto-scroll, live zero-allocation draw-phase preview, and clean share output with zero external link clutter.
+- **Offline Downloads & Smart Storage Manager:** Dedicated `filesDir/offline_downloads/` folder isolated from **Clear Cache**, `2 MB` ranged downloads, `250 MB` free safety buffer, configurable limits (`500 MB / 1 GB / 2 GB / 5 GB`), one-tap **Download for Offline / Remove Download** in song actions, and instant offline playback (bypasses Wi-Fi-only).
+- **Home Screen Now Playing Widget (`4×1`):** Resizable dark frosted widget with rounded album artwork and live Prev / Play-Pause / Next controls.
+- **Library YouTube Music History & Playlist Sync:** Non-destructive remote history merge into **Recently Played**, synced playlist refresh button, and status indicator.
+- **Adaptive Display Refresh Rate & Battery Polish:** Automatically selects the highest supported display mode matching native resolution (90/120/144 Hz) and reduces idle position polling when paused.
+- **One-Time New Year 2027 Welcome Animation:** Minimal welcome moment shown strictly on `2027-01-01` (automatically hidden from `2027-01-02`).
+
+### Fixed & Improved
+- **Silky Lyrics Sync & Edge-to-Edge Dynamic Gradient:** Direct ExoPlayer frame-synced monotonic clock with PLL phase-lock and playback-speed scaling, restored BitChord `34.dp` pure-alpha `BlendMode.DstIn` feathered sweep with per-word rise lift and held-word glow halo, and edge-to-edge Dynamic artwork-color gradient extending seamlessly behind status bar and navigation bar.
+- **Translated & Romanized Lyrics Sync + Indic Shaping:** Synced `subText` lines 1:1 with the lead vocal (`timingSource = line`), added `letterSpacing = 0.sp`, native `FontWeight.Bold`, `LineBreak.Paragraph`, extra vertical row breathing room, and safe word-boundary X mapping for Hindi, Malayalam, Punjabi, Arabic, and other joining scripts.
+- **Best-Provider Lyrics Racing & Scoring:** Parallel `BiniLyrics.identify()` race with `SyncTier` scoring (`SYLLABLE_FULL` → `WORD_FULL` → `WORD_PARTIAL` → `LINE_SYNC` → `PLAIN`) so songs get the finest available sync timing faster.
+- **YouTube Music Playback Tracking Fix:** Live lazy `signatureTimestamp` resolution so signed-in `playback`, `atr`, and `watchtime` pings succeed (`HTTP 204`).
+- **Lyric Video Duration Fix:** Enforced monotonic output PTS starting at `0 µs` with `KEY_MAX_B_FRAMES = 0`, fixing inflated video durations.
+- **Queue / Radio Transitions & Saturn Rebrand:** Cleared stale crossfade state on radio/track loads, fixed Library header wrap and duplicate `"Listen Again"` heading, and completed internal `com.music.saturn.*` file rebranding (preserving existing database schema & user data).
+
 ## [1.0.2] — Dynamic Theme, Liquid Glass, Local Songs & Account Polish
 
 ### Added

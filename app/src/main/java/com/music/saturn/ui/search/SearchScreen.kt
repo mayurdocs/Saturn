@@ -104,7 +104,7 @@ import com.music.saturn.components.ArtistCircle
 import com.music.saturn.components.EmptyState
 import com.music.saturn.components.LikeButton
 import com.music.saturn.components.SaturnArtwork
-import com.music.saturn.components.SaturnBitChordIcons
+import com.music.saturn.components.SaturnPlayerIcons
 import com.music.saturn.components.SaturnCapsule
 import com.music.saturn.components.SaturnMotion
 import com.music.saturn.components.SongListShimmer
@@ -230,7 +230,7 @@ fun SearchScreen(
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 Icon(
-                    imageVector = SaturnBitChordIcons.SearchOutline,
+                    imageVector = SaturnPlayerIcons.SearchOutline,
                     contentDescription = null,
                     tint = MaterialTheme.colorScheme.onSurfaceVariant,
                     modifier = Modifier.size(18.dp),
@@ -773,7 +773,7 @@ private fun AppleSearchBar(
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Icon(
-            imageVector = SaturnBitChordIcons.SearchOutline,
+            imageVector = SaturnPlayerIcons.SearchOutline,
             contentDescription = null,
             tint = MaterialTheme.colorScheme.onSurfaceVariant,
             modifier = Modifier.size(18.dp),
@@ -1045,7 +1045,7 @@ private fun SearchSuggestionRow(
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Icon(
-            imageVector = SaturnBitChordIcons.SearchOutline,
+            imageVector = SaturnPlayerIcons.SearchOutline,
             contentDescription = null,
             tint = MaterialTheme.colorScheme.onSurfaceVariant,
             modifier = Modifier.size(18.dp),
@@ -1134,7 +1134,7 @@ private fun PlaylistResultRow(
             )
         }
         Icon(
-            imageVector = SaturnBitChordIcons.ChevronRight,
+            imageVector = SaturnPlayerIcons.ChevronRight,
             contentDescription = null,
             tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.6f),
             modifier = Modifier.size(16.dp),
@@ -1190,7 +1190,7 @@ private fun ArtistResultRow(
             )
         }
         Icon(
-            imageVector = SaturnBitChordIcons.ChevronRight,
+            imageVector = SaturnPlayerIcons.ChevronRight,
             contentDescription = null,
             tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.6f),
             modifier = Modifier.size(16.dp),

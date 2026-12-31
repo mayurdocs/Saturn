@@ -43,6 +43,9 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.QueueMusic
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.Album
+import androidx.compose.material.icons.rounded.CloudDone
+import androidx.compose.material.icons.rounded.DeleteOutline
+import androidx.compose.material.icons.rounded.DownloadDone
 import androidx.compose.material.icons.rounded.FolderOpen
 import androidx.compose.material.icons.rounded.KeyboardArrowDown
 import androidx.compose.material.icons.rounded.LibraryMusic
@@ -50,12 +53,14 @@ import androidx.compose.material.icons.rounded.Person
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Shuffle
+import androidx.compose.material.icons.rounded.Sync
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
@@ -80,10 +85,11 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.music.bitchord.data.model.CARD_ART_PX
 import com.music.saturn.backend.LocalMusicStore
+import com.music.saturn.backend.OfflineDownloadStore
 import com.music.saturn.components.AlbumCard
 import com.music.saturn.components.EmptyState
 import com.music.saturn.components.SaturnArtwork
-import com.music.saturn.components.SaturnBitChordIcons
+import com.music.saturn.components.SaturnPlayerIcons
 import com.music.saturn.components.SaturnCapsule
 import com.music.saturn.components.SaturnMotion
 import com.music.saturn.components.SongRow
@@ -104,6 +110,10 @@ fun LibraryScreen(
     onOpenHistory: () -> Unit = {},
     onOpenReplay: () -> Unit = {},
     onRescanLocal: () -> Unit = {},
+    onSyncAccount: () -> Unit = {},
+    onRemoveDownload: (String) -> Unit = {},
+    onClearDownloads: () -> Unit = {},
+    onSetDownloadLimit: (Long) -> Unit = {},
     onCreatePlaylist: (title: String, description: String) -> Unit = { _, _ -> },
     onSongClick: (Song, List<Song>) -> Unit,
     modifier: Modifier = Modifier,
@@ -191,16 +201,52 @@ fun LibraryScreen(
                 ) {
                     Text(
                         text = "Library",
-                        fontSize = 32.sp,
+                        fontSize = 31.sp,
                         fontWeight = FontWeight.Bold,
                         letterSpacing = (-0.8).sp,
+                        maxLines = 1,
+                        softWrap = false,
+                        overflow = TextOverflow.Ellipsis,
                         color = MaterialTheme.colorScheme.onBackground,
                         modifier = Modifier.weight(1f),
                     )
+                    Spacer(Modifier.width(8.dp))
+                    val syncInteraction = remember { MutableInteractionSource() }
+                    Box(
+                        modifier = Modifier
+                            .size(32.dp)
+                            .pressScale(syncInteraction, 0.90f)
+                            .clip(CircleShape)
+                            .background(unselectedBg)
+                            .clickable(
+                                enabled = !state.isSyncingAccount,
+                                interactionSource = syncInteraction,
+                                indication = ripple(bounded = true),
+                                role = Role.Button,
+                                onClick = onSyncAccount,
+                            ),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        if (state.isSyncingAccount) {
+                            CircularProgressIndicator(
+                                color = MaterialTheme.colorScheme.onBackground,
+                                strokeWidth = 1.8.dp,
+                                modifier = Modifier.size(15.dp),
+                            )
+                        } else {
+                            Icon(
+                                imageVector = Icons.Rounded.Sync,
+                                contentDescription = "Sync YouTube Music library",
+                                tint = MaterialTheme.colorScheme.onBackground,
+                                modifier = Modifier.size(17.dp),
+                            )
+                        }
+                    }
+                    Spacer(Modifier.width(6.dp))
                     val addInteraction = remember { MutableInteractionSource() }
                     Box(
                         modifier = Modifier
-                            .size(34.dp)
+                            .size(32.dp)
                             .pressScale(addInteraction, 0.90f)
                             .clip(CircleShape)
                             .background(unselectedBg)
@@ -215,12 +261,17 @@ fun LibraryScreen(
                             imageVector = Icons.Rounded.Add,
                             contentDescription = "New Playlist",
                             tint = MaterialTheme.colorScheme.onBackground,
-                            modifier = Modifier.size(20.dp),
+                            modifier = Modifier.size(19.dp),
                         )
                     }
-                    Spacer(Modifier.width(8.dp))
+                    Spacer(Modifier.width(6.dp))
                     Box {
                         val interaction = remember { MutableInteractionSource() }
+                        val shortSortLabel = when (state.sort) {
+                            LibrarySort.RECENT -> "Recent"
+                            LibrarySort.TITLE_ASC -> "A–Z"
+                            LibrarySort.TITLE_DESC -> "Z–A"
+                        }
                         Row(
                             modifier = Modifier
                                 .pressScale(interaction, 0.93f)
@@ -231,13 +282,15 @@ fun LibraryScreen(
                                     indication = ripple(),
                                     role = Role.Button,
                                 ) { sortExpanded = true }
-                                .padding(horizontal = 12.dp, vertical = 7.dp),
+                                .padding(horizontal = 10.dp, vertical = 6.dp),
                             verticalAlignment = Alignment.CenterVertically,
                         ) {
                             Text(
-                                text = state.sort.label,
-                                fontSize = 12.5.sp,
+                                text = shortSortLabel,
+                                fontSize = 12.sp,
                                 fontWeight = FontWeight.Medium,
+                                maxLines = 1,
+                                softWrap = false,
                                 color = MaterialTheme.colorScheme.onBackground,
                             )
                             Spacer(Modifier.width(2.dp))
@@ -245,7 +298,7 @@ fun LibraryScreen(
                                 imageVector = Icons.Rounded.KeyboardArrowDown,
                                 contentDescription = "Sort",
                                 tint = MaterialTheme.colorScheme.onBackground,
-                                modifier = Modifier.size(16.dp),
+                                modifier = Modifier.size(15.dp),
                             )
                         }
                         DropdownMenu(
@@ -266,7 +319,7 @@ fun LibraryScreen(
                                     trailingIcon = {
                                         if (sort == state.sort) {
                                             Icon(
-                                                imageVector = SaturnBitChordIcons.Check,
+                                                imageVector = SaturnPlayerIcons.Check,
                                                 contentDescription = null,
                                                 tint = MaterialTheme.colorScheme.onBackground,
                                                 modifier = Modifier.size(16.dp),
@@ -281,6 +334,32 @@ fun LibraryScreen(
                             }
                         }
                     }
+                }
+            }
+        }
+
+        if (!state.syncMessage.isNullOrBlank()) {
+            item(key = "lib-sync-status") {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 20.dp, vertical = 2.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.CloudDone,
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.size(14.dp),
+                    )
+                    Text(
+                        text = state.syncMessage,
+                        fontSize = 12.sp,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
                 }
             }
         }
@@ -337,45 +416,52 @@ fun LibraryScreen(
             item(key = "lib-categories") {
                 Column(modifier = Modifier.padding(top = 4.dp)) {
                     AppleLibraryCategoryRow(
-                        icon = SaturnBitChordIcons.StarFilled,
+                        icon = SaturnPlayerIcons.StarFilled,
                         label = "Favorite Songs",
                         count = state.likedSongs.size,
                         onClick = { onOpenCollection("liked", "liked") },
                     )
                     LibDivider()
                     AppleLibraryCategoryRow(
-                        icon = SaturnBitChordIcons.Playlists,
+                        icon = SaturnPlayerIcons.Playlists,
                         label = "Playlists",
                         count = state.playlists.size,
                         onClick = { onFilterChange(LibraryFilter.PLAYLISTS) },
                     )
                     LibDivider()
                     AppleLibraryCategoryRow(
-                        icon = SaturnBitChordIcons.ArtistMic,
+                        icon = SaturnPlayerIcons.ArtistMic,
                         label = "Artists",
                         count = state.artists.size,
                         onClick = { onFilterChange(LibraryFilter.ARTISTS) },
                     )
                     LibDivider()
                     AppleLibraryCategoryRow(
-                        icon = SaturnBitChordIcons.AlbumsStack,
+                        icon = SaturnPlayerIcons.AlbumsStack,
                         label = "Albums",
                         count = state.albums.size,
                         onClick = { onFilterChange(LibraryFilter.ALBUMS) },
                     )
                     LibDivider()
                     AppleLibraryCategoryRow(
-                        icon = SaturnBitChordIcons.Waveform,
+                        icon = SaturnPlayerIcons.Waveform,
                         label = "Replay",
                         count = 0,
                         onClick = onOpenReplay,
                     )
                     LibDivider()
                     AppleLibraryCategoryRow(
-                        icon = SaturnBitChordIcons.Queue,
+                        icon = SaturnPlayerIcons.Queue,
                         label = "History",
                         count = state.recentlyPlayed.size,
                         onClick = onOpenHistory,
+                    )
+                    LibDivider()
+                    AppleLibraryCategoryRow(
+                        icon = Icons.Rounded.DownloadDone,
+                        label = "Downloads",
+                        count = state.downloadedSongs.size,
+                        onClick = { onFilterChange(LibraryFilter.DOWNLOADS) },
                     )
                     LibDivider()
                     AppleLibraryCategoryRow(
@@ -554,6 +640,172 @@ fun LibraryScreen(
                             modifier = Modifier.padding(start = 88.dp, end = 20.dp),
                             thickness = 0.5.dp,
                             color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.65f),
+                        )
+                    }
+                }
+            }
+        }
+
+        if (state.filter == LibraryFilter.DOWNLOADS) {
+            item(key = "lib-downloads-storage") {
+                val cardBg = if (isDark) MaterialTheme.colorScheme.surfaceContainer else Color.White
+                val cardBorder = if (isDark) Color.White.copy(alpha = 0.09f) else Color.Black.copy(alpha = 0.06f)
+                val usedFraction = if (state.downloadMaxBytes > 0L) {
+                    (state.downloadedBytes.toFloat() / state.downloadMaxBytes.toFloat()).coerceIn(0f, 1f)
+                } else 0f
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 20.dp, vertical = 10.dp)
+                        .clip(RoundedCornerShape(18.dp))
+                        .background(cardBg)
+                        .border(0.6.dp, cardBorder, RoundedCornerShape(18.dp))
+                        .padding(16.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp),
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = "Offline Storage",
+                                fontSize = 15.5.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                color = MaterialTheme.colorScheme.onBackground,
+                            )
+                            Text(
+                                text = "${OfflineDownloadStore.formatBytes(state.downloadedBytes)} of ${OfflineDownloadStore.formatBytes(state.downloadMaxBytes)} used",
+                                fontSize = 12.5.sp,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
+                        if (state.downloadedSongs.isNotEmpty()) {
+                            TextButton(onClick = onClearDownloads) {
+                                Text(
+                                    text = "Clear All",
+                                    fontSize = 12.5.sp,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = MaterialTheme.colorScheme.onBackground,
+                                )
+                            }
+                        }
+                    }
+                    LinearProgressIndicator(
+                        progress = { usedFraction },
+                        color = MaterialTheme.colorScheme.onBackground,
+                        trackColor = MaterialTheme.colorScheme.onBackground.copy(alpha = 0.12f),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(5.dp)
+                            .clip(CircleShape),
+                    )
+                    LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        items(OfflineDownloadStore.STORAGE_PRESETS) { (label, bytes) ->
+                            val selected = bytes == state.downloadMaxBytes
+                            Box(
+                                modifier = Modifier
+                                    .height(30.dp)
+                                    .clip(CircleShape)
+                                    .background(if (selected) MaterialTheme.colorScheme.onBackground else unselectedBg)
+                                    .clickable(role = Role.RadioButton) { onSetDownloadLimit(bytes) }
+                                    .padding(horizontal = 12.dp),
+                                contentAlignment = Alignment.Center,
+                            ) {
+                                Text(
+                                    text = label,
+                                    fontSize = 12.sp,
+                                    fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
+                                    color = if (selected) MaterialTheme.colorScheme.background else MaterialTheme.colorScheme.onBackground,
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+
+            if (state.downloadedSongs.isEmpty()) {
+                item(key = "lib-downloads-empty") {
+                    EmptyState(
+                        icon = Icons.Rounded.DownloadDone,
+                        title = "No Offline Songs Yet",
+                        message = "Long-press any song and tap Download for Offline to listen without internet.",
+                    )
+                }
+            } else {
+                item(key = "lib-downloads-actions") {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 20.dp, vertical = 8.dp),
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    ) {
+                        SaturnCapsule(
+                            text = "Play",
+                            leadingIcon = Icons.Rounded.PlayArrow,
+                            selected = true,
+                            onClick = {
+                                state.downloadedSongs.firstOrNull()?.let { first ->
+                                    onSongClick(first, state.downloadedSongs)
+                                }
+                            },
+                            height = 38.dp,
+                            modifier = Modifier.weight(1f),
+                        )
+                        SaturnCapsule(
+                            text = "Shuffle",
+                            leadingIcon = Icons.Rounded.Shuffle,
+                            onClick = {
+                                val shuffled = state.downloadedSongs.shuffled()
+                                shuffled.firstOrNull()?.let { first ->
+                                    onSongClick(first, shuffled)
+                                }
+                            },
+                            height = 38.dp,
+                            modifier = Modifier.weight(1f),
+                        )
+                    }
+                }
+                itemsIndexed(
+                    items = state.downloadedSongs,
+                    key = { _, s -> "lib-dl-${s.id}" },
+                ) { idx, song ->
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .animateItem(
+                                fadeInSpec = tween(180),
+                                placementSpec = SaturnMotion.ExpressiveIntOffset,
+                            ),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        SongRow(
+                            song = song,
+                            subtitle = "${song.artistName} · Offline",
+                            onClick = { onSongClick(song, state.downloadedSongs) },
+                            modifier = Modifier.weight(1f),
+                        )
+                        Box(
+                            modifier = Modifier
+                                .padding(end = 12.dp)
+                                .size(38.dp)
+                                .clip(CircleShape)
+                                .clickable(role = Role.Button) { onRemoveDownload(song.id) },
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.DeleteOutline,
+                                contentDescription = "Remove download",
+                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.size(20.dp),
+                            )
+                        }
+                    }
+                    if (idx < state.downloadedSongs.lastIndex) {
+                        HorizontalDivider(
+                            modifier = Modifier.padding(start = 84.dp, end = 20.dp),
+                            thickness = 0.5.dp,
+                            color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.55f),
                         )
                     }
                 }
@@ -817,7 +1069,7 @@ private fun AppleLibraryCategoryRow(
             }
         }
         Icon(
-            imageVector = SaturnBitChordIcons.ChevronRight,
+            imageVector = SaturnPlayerIcons.ChevronRight,
             contentDescription = null,
             tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.55f),
             modifier = Modifier.size(16.dp),
@@ -887,7 +1139,7 @@ private fun LibraryPlaylistRow(
             )
         }
         Icon(
-            imageVector = SaturnBitChordIcons.ChevronRight,
+            imageVector = SaturnPlayerIcons.ChevronRight,
             contentDescription = null,
             tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.55f),
             modifier = Modifier.size(16.dp),
@@ -942,7 +1194,7 @@ private fun LibraryArtistRow(
             )
         }
         Icon(
-            imageVector = SaturnBitChordIcons.ChevronRight,
+            imageVector = SaturnPlayerIcons.ChevronRight,
             contentDescription = null,
             tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.55f),
             modifier = Modifier.size(16.dp),

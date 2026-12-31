@@ -6,7 +6,7 @@
     <img src="https://img.shields.io/badge/Platform-Android%208.0%2B-black?style=flat-square&logo=android" alt="Platform" />
     <img src="https://img.shields.io/badge/UI-Jetpack%20Compose-1c1c1e?style=flat-square&logo=jetpackcompose" alt="Jetpack Compose" />
     <img src="https://img.shields.io/badge/Audio-Media3%20%2F%20ExoPlayer-1c1c1e?style=flat-square" alt="Media3" />
-    <img src="https://img.shields.io/badge/Version-v1.0.2-007aff?style=flat-square" alt="Version 1.0.2" />
+    <img src="https://img.shields.io/badge/Version-v1.0.3-007aff?style=flat-square" alt="Version 1.0.3" />
     <img src="https://img.shields.io/badge/License-GPL--3.0--only-1c1c1e?style=flat-square" alt="License: GPL-3.0-only" />
   </p>
 </div>
@@ -17,7 +17,7 @@
 
 Saturn is an Android music streaming app built with Kotlin, Jetpack Compose, and Media3/ExoPlayer. It pairs a minimal, Apple Music–inspired dark/light interface with fast adaptive streaming, ranged disk caching, zero-restart crossfade, headphone-focused spatial audio processing, synced lyrics, playlists, listening analytics, and optional YouTube Music sign-in.
 
-> **Current Release:** **v1.0.2** (`versionCode 3`) · **Application ID:** `com.music.saturn`  
+> **Current Release:** **v1.0.3** (`versionCode 4`) · **Application ID:** `com.music.saturn`  
 > Official stable Android release with built-in GitHub Releases update checking and SHA-256 verification.
 
 ---

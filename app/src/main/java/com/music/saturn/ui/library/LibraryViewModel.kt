@@ -7,22 +7,26 @@ import androidx.lifecycle.viewmodel.initializer
 import androidx.lifecycle.viewmodel.viewModelFactory
 import com.music.saturn.SaturnApplication
 import com.music.saturn.backend.LocalMusicStore
+import com.music.saturn.backend.OfflineDownloadStore
 import com.music.saturn.domain.model.Album
 import com.music.saturn.domain.model.Artist
 import com.music.saturn.domain.model.Playlist
 import com.music.saturn.domain.model.Song
 import com.music.saturn.domain.repository.MusicRepository
+import com.music.saturn.provider.AccountSyncSummary
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.stateIn
+import kotlinx.coroutines.launch
 
 enum class LibraryFilter(val label: String) {
     ALL("All"),
     PLAYLISTS("Playlists"),
     ALBUMS("Albums"),
     ARTISTS("Artists"),
+    DOWNLOADS("Downloads"),
     LOCAL("Local"),
 }
 
@@ -38,9 +42,15 @@ data class LibraryUiState(
     val playlists: List<Playlist> = emptyList(),
     val albums: List<Album> = emptyList(),
     val artists: List<Artist> = emptyList(),
+    val downloadedSongs: List<Song> = emptyList(),
+    val downloadedBytes: Long = 0L,
+    val downloadMaxBytes: Long = OfflineDownloadStore.DEFAULT_MAX_BYTES,
+    val downloadingProgress: Map<String, Float> = emptyMap(),
     val localSongs: List<Song> = emptyList(),
     val hasLocalPermission: Boolean = false,
     val isScanningLocal: Boolean = false,
+    val isSyncingAccount: Boolean = false,
+    val syncMessage: String? = null,
     val filter: LibraryFilter = LibraryFilter.ALL,
     val sort: LibrarySort = LibrarySort.RECENT,
 )
@@ -48,10 +58,14 @@ data class LibraryUiState(
 class LibraryViewModel(
     repository: MusicRepository,
     private val localMusicStore: LocalMusicStore,
+    private val offlineDownloadStore: OfflineDownloadStore,
+    private val syncAccount: suspend () -> AccountSyncSummary,
 ) : ViewModel() {
 
     private val filter = MutableStateFlow(LibraryFilter.ALL)
     private val sort = MutableStateFlow(LibrarySort.RECENT)
+    private val isSyncingAccount = MutableStateFlow(false)
+    private val syncMessage = MutableStateFlow<String?>(null)
 
     private val history = combine(
         repository.likedSongs(),
@@ -70,24 +84,44 @@ class LibraryViewModel(
         localMusicStore.isScanning,
     ) { songs, hasPerm, scanning -> Triple(songs, hasPerm, scanning) }
 
+    private val downloadsState = combine(
+        offlineDownloadStore.songs,
+        offlineDownloadStore.totalBytes,
+        offlineDownloadStore.maxStorageBytes,
+        offlineDownloadStore.progressById,
+    ) { songs, bytes, maxBytes, progress -> DownloadTuple(songs, bytes, maxBytes, progress) }
+
+    private val uiMeta = combine(
+        filter,
+        sort,
+        isSyncingAccount,
+        syncMessage,
+    ) { activeFilter, activeSort, syncing, msg -> MetaTuple(activeFilter, activeSort, syncing, msg) }
+
     val uiState: StateFlow<LibraryUiState> = combine(
         history,
         saved,
         localState,
-        filter,
-        sort,
-    ) { (liked, recents), (playlists, albums, artists), (locals, hasPerm, scanning), activeFilter, activeSort ->
+        downloadsState,
+        uiMeta,
+    ) { (liked, recents), (playlists, albums, artists), (locals, hasPerm, scanning), dl, meta ->
         LibraryUiState(
             likedSongs = liked,
             recentlyPlayed = recents,
-            playlists = sortPlaylists(playlists, activeSort),
-            albums = sortAlbums(albums, activeSort),
-            artists = sortArtists(artists, activeSort),
-            localSongs = sortSongs(locals, activeSort),
+            playlists = sortPlaylists(playlists, meta.sort),
+            albums = sortAlbums(albums, meta.sort),
+            artists = sortArtists(artists, meta.sort),
+            downloadedSongs = sortSongs(dl.songs, meta.sort),
+            downloadedBytes = dl.bytes,
+            downloadMaxBytes = dl.maxBytes,
+            downloadingProgress = dl.progress,
+            localSongs = sortSongs(locals, meta.sort),
             hasLocalPermission = hasPerm,
             isScanningLocal = scanning,
-            filter = activeFilter,
-            sort = activeSort,
+            isSyncingAccount = meta.syncing,
+            syncMessage = meta.message,
+            filter = meta.filter,
+            sort = meta.sort,
         )
     }.stateIn(
         viewModelScope,
@@ -109,6 +143,23 @@ class LibraryViewModel(
     fun onRescanLocal() {
         localMusicStore.rescanNow()
     }
+
+    fun onSyncAccount() {
+        if (isSyncingAccount.value) return
+        viewModelScope.launch {
+            isSyncingAccount.value = true
+            syncMessage.value = null
+            val summary = runCatching { syncAccount() }.getOrNull()
+            syncMessage.value = summary?.message ?: "Couldn't sync YouTube Music right now."
+            isSyncingAccount.value = false
+        }
+    }
+
+    fun onRemoveDownload(songId: String) = offlineDownloadStore.remove(songId)
+
+    fun onClearDownloads() = offlineDownloadStore.clearAll()
+
+    fun onSetDownloadLimit(limitBytes: Long) = offlineDownloadStore.setMaxStorageBytes(limitBytes)
 
     private fun sortSongs(items: List<Song>, sort: LibrarySort): List<Song> = when (sort) {
         LibrarySort.RECENT -> items
@@ -134,6 +185,20 @@ class LibraryViewModel(
         LibrarySort.TITLE_DESC -> items.sortedByDescending { it.name.lowercase() }
     }
 
+    private data class DownloadTuple(
+        val songs: List<Song>,
+        val bytes: Long,
+        val maxBytes: Long,
+        val progress: Map<String, Float>,
+    )
+
+    private data class MetaTuple(
+        val filter: LibraryFilter,
+        val sort: LibrarySort,
+        val syncing: Boolean,
+        val message: String?,
+    )
+
     companion object {
         val Factory: ViewModelProvider.Factory = viewModelFactory {
             initializer {
@@ -141,6 +206,8 @@ class LibraryViewModel(
                 LibraryViewModel(
                     repository = app.container.musicRepository,
                     localMusicStore = app.container.localMusicStore,
+                    offlineDownloadStore = app.container.offlineDownloadStore,
+                    syncAccount = app.container::syncAccountNow,
                 )
             }
         }

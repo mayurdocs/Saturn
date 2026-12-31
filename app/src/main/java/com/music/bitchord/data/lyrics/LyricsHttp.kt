@@ -21,9 +21,9 @@ internal const val LYRICS_AGENT = "BitChord (https://github.com/bitchord)"
 val lyricsJson = Json { ignoreUnknownKeys = true; isLenient = true }
 
 private val client by lazy {
-    // Derived from the shared client, so the connection pool and DNS stay
-    // common — only the deadline differs.
-    Http.client.newBuilder()
+    // Derived from the shared transport client (no ambient WebDAV auth headers),
+    // keeping connection pool and DNS common while tightening the deadline.
+    Http.transportClient.newBuilder()
         .callTimeout(LYRICS_TIMEOUT_SECONDS, TimeUnit.SECONDS)
         .connectTimeout(3, TimeUnit.SECONDS)
         .build()
@@ -36,6 +36,6 @@ internal fun lyricsGet(url: String): String? = runCatching {
         .header("Accept", "application/json")
         .build()
     client.newCall(request).execute().use { response ->
-        if (response.isSuccessful) response.body?.string() else null
+        if (response.isSuccessful) response.body.string() else null
     }
 }.getOrNull()

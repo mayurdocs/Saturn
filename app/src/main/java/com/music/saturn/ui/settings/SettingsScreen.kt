@@ -72,7 +72,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.music.saturn.BuildConfig
 import com.music.saturn.backend.ConnectedAccount
-import com.music.saturn.components.SaturnBitChordIcons
+import com.music.saturn.components.SaturnPlayerIcons
 import com.music.saturn.components.SaturnCapsule
 import com.music.saturn.components.SaturnMotion
 import com.music.saturn.components.SaturnSegmentedRow
@@ -268,7 +268,7 @@ fun SettingsScreen(
                                 )
                             } else {
                                 Icon(
-                                    imageVector = SaturnBitChordIcons.ChevronRight,
+                                    imageVector = SaturnPlayerIcons.ChevronRight,
                                     contentDescription = null,
                                     tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.6f),
                                     modifier = Modifier.size(16.dp),
@@ -354,7 +354,7 @@ fun SettingsScreen(
                                 )
                             }
                             Icon(
-                                imageVector = SaturnBitChordIcons.ChevronRight,
+                                imageVector = SaturnPlayerIcons.ChevronRight,
                                 contentDescription = null,
                                 tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.6f),
                                 modifier = Modifier.size(16.dp),
@@ -379,7 +379,7 @@ fun SettingsScreen(
                                 .padding(horizontal = 16.dp, vertical = 14.dp),
                             verticalAlignment = Alignment.CenterVertically,
                         ) {
-                            SettingsIconBadge(icon = SaturnBitChordIcons.Waveform, isDark = isDark)
+                            SettingsIconBadge(icon = SaturnPlayerIcons.Waveform, isDark = isDark)
                             Spacer(Modifier.width(14.dp))
                             Column(modifier = Modifier.weight(1f)) {
                                 Text(
@@ -395,7 +395,7 @@ fun SettingsScreen(
                                 )
                             }
                             Icon(
-                                imageVector = SaturnBitChordIcons.ChevronRight,
+                                imageVector = SaturnPlayerIcons.ChevronRight,
                                 contentDescription = null,
                                 tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.6f),
                                 modifier = Modifier.size(16.dp),
@@ -773,7 +773,7 @@ fun SettingsScreen(
                                 Spacer(Modifier.width(8.dp))
                             }
                             Icon(
-                                imageVector = SaturnBitChordIcons.ChevronRight,
+                                imageVector = SaturnPlayerIcons.ChevronRight,
                                 contentDescription = null,
                                 tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.6f),
                                 modifier = Modifier.size(16.dp),
@@ -814,7 +814,7 @@ fun SettingsScreen(
                                 )
                             }
                             Icon(
-                                imageVector = SaturnBitChordIcons.ChevronRight,
+                                imageVector = SaturnPlayerIcons.ChevronRight,
                                 contentDescription = null,
                                 tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.6f),
                                 modifier = Modifier.size(16.dp),
@@ -915,7 +915,7 @@ private fun AppleCheckRow(
         if (selected) {
             Spacer(Modifier.width(12.dp))
             Icon(
-                imageVector = SaturnBitChordIcons.Check,
+                imageVector = SaturnPlayerIcons.Check,
                 contentDescription = "Selected",
                 tint = MaterialTheme.colorScheme.onBackground,
                 modifier = Modifier.size(20.dp),

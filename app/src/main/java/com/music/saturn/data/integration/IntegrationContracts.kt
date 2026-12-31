@@ -28,6 +28,11 @@ enum class RecommendationSource {
 data class HomeFeed(
     val heroSongs: List<Song> = emptyList(),
     val quickPicks: List<Song> = emptyList(),
+    val listenAgain: List<Song> = emptyList(),
+    val coversAndRemixes: List<Song> = emptyList(),
+    val trendingSongs: List<Song> = emptyList(),
+    val albumsForYou: List<Album> = emptyList(),
+    val musicVideos: List<Song> = emptyList(),
     val playlists: List<Playlist> = emptyList(),
     val albums: List<Album> = emptyList(),
     val artists: List<Artist> = emptyList(),

@@ -30,6 +30,10 @@ class SubscribedArtistsStore(context: Context) {
     private val json = Json { ignoreUnknownKeys = true; prettyPrint = false }
     private val lock = Any()
 
+    /** Optional hook syncing artist subscribe/unsubscribe actions to the signed-in YT Music account. */
+    @Volatile
+    var onRemoteSubscribeChange: (suspend (channelId: String, subscribed: Boolean) -> Unit)? = null
+
     private val _artists = MutableStateFlow<List<SubscribedArtist>>(loadFromDisk())
     val artists: StateFlow<List<SubscribedArtist>> = _artists.asStateFlow()
 
@@ -62,7 +66,11 @@ class SubscribedArtistsStore(context: Context) {
         }
         _artists.value = next
         persist(next)
-        !exists
+        val nowSubscribed = !exists
+        if (artist.id.startsWith("UC")) {
+            runCatching { onRemoteSubscribeChange?.invoke(artist.id, nowSubscribed) }
+        }
+        nowSubscribed
     }
 
     fun isSubscribed(id: String, name: String? = null): Boolean =

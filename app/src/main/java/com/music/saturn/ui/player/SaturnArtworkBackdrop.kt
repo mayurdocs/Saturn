@@ -55,7 +55,7 @@ private val meshCache = ConcurrentHashMap<String, SaturnArtworkMesh>()
  * and draws the whole backdrop in a single hardware-accelerated bilinear Image sample.
  */
 @Composable
-fun BitChordArtworkBackdrop(
+fun SaturnArtworkBackdrop(
     artworkUrl: String?,
     artworkRes: Int,
     fallbackColor: Color,

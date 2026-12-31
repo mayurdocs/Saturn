@@ -65,6 +65,8 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
@@ -77,7 +79,7 @@ import kotlin.random.Random
 /**
  * Fast, smooth, high-quality playback engine powered by BitChord's complete backend:
  * - [StreamResolver] (InnerTubeX live-benchmarked client catalog + cipher tiers + PoTokens, NewPipe fallback)
- * - [BitChordAudioCache] + `ChunkedDataSource` (2 MB ranged reads bypass googlevideo throttling!)
+ * - [SaturnAudioCache] + `ChunkedDataSource` (2 MB ranged reads bypass googlevideo throttling!)
  * - Real single-player Media3 gapless preloading (appends resolved next track at index 1)
  * - Generation-guarded song switching with immediate stop/clear & request deduplication
  * - [SleepTimer] (monotonic deadline + smooth 30s fade-out)
@@ -85,12 +87,13 @@ import kotlin.random.Random
  * - Endless radio via BitChord's `YtMusicRepository.radio(videoId)`
  */
 @OptIn(UnstableApi::class)
-class BitChordMedia3Engine(
+class SaturnMedia3Engine(
     context: Context,
     private val repository: MusicRepository,
     private val settingsRepository: SettingsRepository,
-    private val audioCache: BitChordAudioCache,
+    private val audioCache: SaturnAudioCache,
     private val brain: SaturnRecommendationBrain? = null,
+    private val offlineDownloadStore: OfflineDownloadStore? = null,
 ) : PlaybackEngine {
 
     private val appContext = context.applicationContext
@@ -392,7 +395,7 @@ class BitChordMedia3Engine(
                 settingsRepository.settings.collect { s ->
                     val qualityChanged = currentQuality != s.audioQuality
                     currentQuality = s.audioQuality
-                    BitChordBridge.updateQuality(s.audioQuality)
+                    SaturnBridge.updateQuality(s.audioQuality)
                     if (qualityChanged) {
                         resolvedStreamCache.clear()
                         cancelPreload(clearPlayerItems = true)
@@ -435,6 +438,14 @@ class BitChordMedia3Engine(
         scope.launch { positionLoop() }
         scope.launch { persistLoop() }
         scope.launch { sleepTimerLoop() }
+        scope.launch {
+            _state
+                .map { it.currentSong to it.isPlaying }
+                .distinctUntilChanged()
+                .collect { (song, playing) ->
+                    com.music.saturn.widget.SaturnNowPlayingWidget.pushUpdate(appContext, song, playing)
+                }
+        }
         bindSessionService()
     }
 
@@ -570,6 +581,20 @@ class BitChordMedia3Engine(
             player.seekTo(target)
         }
         _state.update { it.copy(positionMs = target) }
+    }
+
+    override fun currentPositionMs(): Long {
+        val cur = _state.value
+        val curSong = cur.currentSong ?: return 0L
+        return runCatching {
+            if (mediaMatchesSong(player.currentMediaItem, curSong.id) &&
+                player.playbackState != Player.STATE_IDLE
+            ) {
+                player.currentPosition.coerceAtLeast(0L)
+            } else {
+                cur.positionMs.coerceAtLeast(0L)
+            }
+        }.getOrDefault(cur.positionMs.coerceAtLeast(0L))
     }
 
     override fun setShuffle(enabled: Boolean) {
@@ -812,6 +837,9 @@ class BitChordMedia3Engine(
                 isVideoMode = requestedVideoMode,
                 isVideoLoading = requestedVideoMode,
                 videoError = null,
+                crossfadeProgress = 0f,
+                crossfadeTargetSong = null,
+                lastCrossfadedSongId = null,
             )
             loadAndPlay(0, autoPlay = true, resetRetry = true, fromSongId = prevSong?.id)
         }
@@ -862,7 +890,7 @@ class BitChordMedia3Engine(
     override fun updateQuality(quality: AudioQuality) {
         val changed = currentQuality != quality
         currentQuality = quality
-        BitChordBridge.updateQuality(quality)
+        SaturnBridge.updateQuality(quality)
         if (changed) {
             resolvedStreamCache.clear()
             cancelPreload(clearPlayerItems = true)
@@ -1182,6 +1210,8 @@ class BitChordMedia3Engine(
                 isBuffering = true,
                 isVideoLoading = keepVideo,
                 videoError = null,
+                crossfadeProgress = 0f,
+                crossfadeTargetSong = null,
                 lastCrossfadedSongId = null,
             )
         }
@@ -1192,24 +1222,30 @@ class BitChordMedia3Engine(
         perfLog("tap_start song=${song.id} gen=$myGen cached=$cachedAtTap video=$keepVideo")
 
         loadJob = scope.launch {
-            // Fast-path for device-stored local audio files (content:// / file://).
-            val localUri = song.localUri?.takeIf { it.isNotBlank() }
+            // Fast-path for offline-downloaded songs & device-stored local audio files (zero internet needed!).
+            val offlineUri = offlineDownloadStore?.localUriFor(song.id)
+            val localUri = offlineUri ?: song.localUri?.takeIf { it.isNotBlank() }
             if (localUri != null) {
+                val isOfflineDl = offlineUri != null
                 currentResolvedUrl = localUri
                 bufferingSinceMs = SystemClock.elapsedRealtime()
                 lastWatchdogPosMs = -1L
+                val dlEntry = if (isOfflineDl) offlineDownloadStore.entryFor(song.id) else null
                 _state.update {
                     it.copy(
                         isVideoMode = false,
                         isVideoLoading = false,
                         videoError = null,
                         format = PlaybackFormat(
-                            codec = "Local",
-                            mimeType = "audio/*",
-                            container = "Device",
-                            bitrateKbps = 0,
+                            codec = if (isOfflineDl) {
+                                if (dlEntry?.mimeType?.contains("opus") == true) "Opus" else "AAC"
+                            } else "Local",
+                            mimeType = dlEntry?.mimeType ?: "audio/*",
+                            container = if (isOfflineDl) "Offline" else "Device",
+                            bitrateKbps = dlEntry?.bitrateKbps ?: 0,
                             sampleRateHz = 0,
                             isCached = true,
+                            sourceLabel = if (isOfflineDl) "Offline Download" else "Local Device",
                         ),
                     )
                 }
@@ -1235,7 +1271,7 @@ class BitChordMedia3Engine(
                 return@launch
             }
 
-            if (streamOnWifiOnly && BitChordBridge.isMetered() && !cachedAtTap) {
+            if (streamOnWifiOnly && SaturnBridge.isMetered() && !cachedAtTap) {
                 if (myGen == generation) {
                     _state.update {
                         it.copy(
@@ -1589,7 +1625,7 @@ class BitChordMedia3Engine(
      * Real single-player gapless preloading:
      * 1. Cancels stale preloads & keeps only current + next track prefetches alive.
      * 2. Resolves next track's URL via the deduplicated cache/resolver.
-     * 3. Warms opening bytes into [BitChordAudioCache] (adaptive Wi-Fi/metered/Data Saver).
+     * 3. Warms opening bytes into [SaturnAudioCache] (adaptive Wi-Fi/metered/Data Saver).
      * 4. Appends the resolved [MediaItem] at `currentMediaItemIndex + 1` in [player] for instant transition!
      */
     private fun schedulePreload() {
@@ -1618,7 +1654,7 @@ class BitChordMedia3Engine(
             val currentCached = audioCache.isCached(curSong.id)
             val delayMs = when {
                 currentCached -> 180L
-                BitChordBridge.isMetered() -> 2_000L
+                SaturnBridge.isMetered() -> 2_000L
                 else -> 900L
             }
             delay(delayMs)
@@ -1984,7 +2020,8 @@ class BitChordMedia3Engine(
                 when {
                     s.isPlaying && crossfadeSeconds > 0 -> 200L
                     s.isPlaying -> 400L
-                    else -> 900L
+                    s.isBuffering -> 500L
+                    else -> 1_800L
                 }
             )
         }

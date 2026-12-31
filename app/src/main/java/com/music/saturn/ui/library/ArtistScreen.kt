@@ -71,7 +71,7 @@ import androidx.lifecycle.viewmodel.viewModelFactory
 import com.music.bitchord.data.model.CARD_ART_PX
 import com.music.bitchord.data.model.PLAYER_ART_PX
 import com.music.saturn.SaturnApplication
-import com.music.saturn.backend.BitChordMappers
+import com.music.saturn.backend.SaturnMappers
 import com.music.saturn.backend.SaturnRecommendationBrain
 import com.music.saturn.backend.SubscribedArtistsStore
 import com.music.saturn.components.AlbumCard
@@ -79,7 +79,7 @@ import com.music.saturn.components.ArtistCircle
 import com.music.saturn.components.EmptyState
 import com.music.saturn.components.LikeButton
 import com.music.saturn.components.SaturnArtwork
-import com.music.saturn.components.SaturnBitChordIcons
+import com.music.saturn.components.SaturnPlayerIcons
 import com.music.saturn.components.SaturnCapsule
 import com.music.saturn.components.SaturnMotion
 import com.music.saturn.components.ShimmerBox
@@ -174,7 +174,7 @@ class ArtistViewModel(
                 Artist(
                     id = detail.id,
                     name = detail.name,
-                    artworkRes = BitChordMappers.FALLBACK_ART,
+                    artworkRes = SaturnMappers.FALLBACK_ART,
                     genre = detail.monthlyListeners ?: detail.subscriberCount ?: "Artist",
                     tagline = "Subscribed",
                     songIds = detail.topSongs.map { it.id },
@@ -276,7 +276,7 @@ fun ArtistScreen(
                                     .height(380.dp),
                             ) {
                                 SaturnArtwork(
-                                    artworkRes = BitChordMappers.FALLBACK_ART,
+                                    artworkRes = SaturnMappers.FALLBACK_ART,
                                     artworkUrl = detail.bannerUrl,
                                     contentDescription = detail.name,
                                     shape = RoundedCornerShape(0.dp),
@@ -421,7 +421,7 @@ fun ArtistScreen(
                                             contentAlignment = Alignment.Center,
                                         ) {
                                             Icon(
-                                                imageVector = SaturnBitChordIcons.Infinity,
+                                                imageVector = SaturnPlayerIcons.Infinity,
                                                 contentDescription = "Start radio",
                                                 tint = ink,
                                                 modifier = Modifier.size(21.dp),
@@ -720,7 +720,7 @@ fun ArtistScreen(
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     Icon(
-                        imageVector = if (state.isSubscribed) SaturnBitChordIcons.StarFilled else SaturnBitChordIcons.Star,
+                        imageVector = if (state.isSubscribed) SaturnPlayerIcons.StarFilled else SaturnPlayerIcons.Star,
                         contentDescription = null,
                         tint = subFg,
                         modifier = Modifier.size(16.dp),

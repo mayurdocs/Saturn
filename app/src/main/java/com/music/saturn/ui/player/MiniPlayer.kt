@@ -55,7 +55,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.music.bitchord.data.model.CARD_ART_PX
 import com.music.saturn.components.SaturnArtwork
-import com.music.saturn.components.SaturnBitChordIcons
+import com.music.saturn.components.SaturnPlayerIcons
 import com.music.saturn.components.SaturnMotion
 import com.music.saturn.components.pressScale
 import com.music.saturn.domain.model.Song
@@ -227,7 +227,7 @@ fun MiniPlayer(
                         label = "saturnMiniPlayIcon",
                     ) { playing ->
                         Icon(
-                            imageVector = if (playing) SaturnBitChordIcons.Pause else SaturnBitChordIcons.Play,
+                            imageVector = if (playing) SaturnPlayerIcons.Pause else SaturnPlayerIcons.Play,
                             contentDescription = if (playing) "Pause" else "Play",
                             tint = primaryInk,
                             modifier = Modifier.size(21.dp),
@@ -252,7 +252,7 @@ fun MiniPlayer(
                 contentAlignment = Alignment.Center,
             ) {
                 Icon(
-                    imageVector = SaturnBitChordIcons.SkipNext,
+                    imageVector = SaturnPlayerIcons.SkipNext,
                     contentDescription = "Next track",
                     tint = primaryInk.copy(alpha = 0.92f),
                     modifier = Modifier.size(21.dp),

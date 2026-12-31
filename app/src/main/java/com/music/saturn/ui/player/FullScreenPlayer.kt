@@ -159,7 +159,7 @@ import com.music.saturn.backend.UserPlaylist
 import com.music.saturn.components.EmptyState
 import com.music.saturn.components.MiniEqualizerBars
 import com.music.saturn.components.SaturnArtwork
-import com.music.saturn.components.SaturnBitChordIcons
+import com.music.saturn.components.SaturnPlayerIcons
 import com.music.saturn.components.SaturnCapsule
 import com.music.saturn.components.SaturnIconButton
 import com.music.saturn.components.SaturnMotion
@@ -203,6 +203,7 @@ fun FullScreenPlayer(
     commentsState: CommentsUiState = CommentsUiState(),
     songInfoState: SongInfoUiState = SongInfoUiState(),
     videoPlayer: Player? = null,
+    artworkAccent: Color = Color.White,
     isLiked: Boolean,
     likedIds: Set<String> = emptySet(),
     userPlaylists: List<UserPlaylist> = emptyList(),
@@ -217,6 +218,7 @@ fun FullScreenPlayer(
     onNext: () -> Unit,
     onPrevious: () -> Unit,
     onSeek: (Long) -> Unit,
+    livePositionMs: () -> Long = { state.positionMs },
     onToggleShuffle: () -> Unit,
     onCycleRepeat: () -> Unit,
     onToggleRadio: () -> Unit,
@@ -353,22 +355,51 @@ fun FullScreenPlayer(
                 .fillMaxSize()
                 .saturnGlassSource(playerHazeState),
         ) {
-        BitChordArtworkBackdrop(
-            artworkUrl = song.artworkUrl,
-            artworkRes = song.artworkRes,
-            fallbackColor = deepBase,
-            modifier = Modifier.fillMaxSize(),
-        )
-        val cfBackdropTarget = state.crossfadeTargetSong
-        val cfBackdropAlpha = state.crossfadeProgress.coerceIn(0f, 1f)
-        if (cfBackdropTarget != null && cfBackdropAlpha > 0.005f) {
-            BitChordArtworkBackdrop(
-                artworkUrl = cfBackdropTarget.artworkUrl,
-                artworkRes = cfBackdropTarget.artworkRes,
+        if (activeTab != PlayerTab.LYRICS) {
+            SaturnArtworkBackdrop(
+                artworkUrl = song.artworkUrl,
+                artworkRes = song.artworkRes,
                 fallbackColor = deepBase,
+                modifier = Modifier.fillMaxSize(),
+            )
+            val cfBackdropTarget = state.crossfadeTargetSong
+            val cfBackdropAlpha = state.crossfadeProgress.coerceIn(0f, 1f)
+            if (cfBackdropTarget != null && cfBackdropAlpha > 0.005f) {
+                SaturnArtworkBackdrop(
+                    artworkUrl = cfBackdropTarget.artworkUrl,
+                    artworkRes = cfBackdropTarget.artworkRes,
+                    fallbackColor = deepBase,
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .graphicsLayer { alpha = cfBackdropAlpha },
+                )
+            }
+        } else {
+            // 100% edge-to-edge Dynamic artwork-color gradient (covers status bar, drag handle & nav bar!).
+            val lyricsBase = remember(artworkAccent) {
+                com.music.saturn.ui.theme.dynamicBackgroundFor(artworkAccent)
+            }
+            val smoothLyricsBase by animateColorAsState(
+                targetValue = lyricsBase,
+                animationSpec = tween(durationMillis = 650),
+                label = "fsLyricsBase",
+            )
+            val smoothLyricsGlow by animateColorAsState(
+                targetValue = artworkAccent.copy(alpha = 0.28f),
+                animationSpec = tween(durationMillis = 650),
+                label = "fsLyricsGlow",
+            )
+            Box(
                 modifier = Modifier
                     .fillMaxSize()
-                    .graphicsLayer { alpha = cfBackdropAlpha },
+                    .background(smoothLyricsBase)
+                    .background(
+                        Brush.verticalGradient(
+                            0.00f to smoothLyricsGlow,
+                            0.38f to Color.Transparent,
+                            1.00f to Color.Black.copy(alpha = 0.28f),
+                        ),
+                    ),
             )
         }
         // True seamless full-bleed artwork OR full-bleed properly-scaled Video melt:
@@ -453,12 +484,14 @@ fun FullScreenPlayer(
                     } else {
                         AnimatedContent(
                             targetState = song,
+                            contentKey = { it.id },
                             transitionSpec = {
                                 if (targetState.id == state.lastCrossfadedSongId) {
                                     androidx.compose.animation.EnterTransition.None togetherWith
                                         androidx.compose.animation.ExitTransition.None
                                 } else {
-                                    fadeIn(tween(520)) togetherWith fadeOut(tween(420))
+                                    (fadeIn(tween(460)) + scaleIn(initialScale = 1.035f, animationSpec = tween(500))) togetherWith
+                                        (fadeOut(tween(360)) + scaleOut(targetScale = 0.985f, animationSpec = tween(360)))
                                 }
                             },
                             modifier = Modifier.fillMaxSize(),
@@ -676,12 +709,17 @@ fun FullScreenPlayer(
                         onOpenOutput = { modal = PlayerModal.OUTPUT },
                         onCloseQueue = { activeTab = PlayerTab.SONG },
                     )
-                    PlayerTab.LYRICS -> BitChordLyricsPanel(
+                    PlayerTab.LYRICS -> SaturnLyricsPanel(
                         song = song,
                         lyricsState = lyricsState,
                         positionMs = state.positionMs,
+                        livePositionMs = livePositionMs,
                         isPlaying = state.isPlaying,
+                        isBuffering = state.isBuffering,
+                        playbackSpeed = state.speed,
+                        songDurationMs = state.durationMs.takeIf { it > 0L } ?: (song.durationSeconds * 1000L),
                         accent = accent,
+                        artworkColor = artworkAccent,
                         onSeek = onSeek,
                     )
                 }
@@ -1038,12 +1076,14 @@ private fun YtNowPlayingContent(
                     } else {
                         AnimatedContent(
                             targetState = song,
+                            contentKey = { it.id },
                             transitionSpec = {
                                 if (targetState.id == state.lastCrossfadedSongId) {
                                     androidx.compose.animation.EnterTransition.None togetherWith
                                         androidx.compose.animation.ExitTransition.None
                                 } else {
-                                    fadeIn(tween(420)) togetherWith fadeOut(tween(340))
+                                    (fadeIn(tween(400)) + scaleIn(initialScale = 1.04f, animationSpec = tween(420))) togetherWith
+                                        (fadeOut(tween(300)) + scaleOut(targetScale = 0.97f, animationSpec = tween(300)))
                                 }
                             },
                             modifier = Modifier.fillMaxSize(),
@@ -1196,7 +1236,7 @@ private fun YtNowPlayingContent(
                 contentAlignment = Alignment.Center,
             ) {
                 Icon(
-                    imageVector = if (isLiked) SaturnBitChordIcons.StarFilled else SaturnBitChordIcons.Star,
+                    imageVector = if (isLiked) SaturnPlayerIcons.StarFilled else SaturnPlayerIcons.Star,
                     contentDescription = if (isLiked) "Unfavorite" else "Favorite",
                     tint = Color.White,
                     modifier = Modifier.size(19.dp),
@@ -1226,7 +1266,7 @@ private fun YtNowPlayingContent(
                 contentAlignment = Alignment.Center,
             ) {
                 Icon(
-                    imageVector = SaturnBitChordIcons.MoreHoriz,
+                    imageVector = SaturnPlayerIcons.MoreHoriz,
                     contentDescription = "More options",
                     tint = Color.White,
                     modifier = Modifier.size(20.dp),
@@ -1275,7 +1315,7 @@ private fun YtNowPlayingContent(
             verticalAlignment = Alignment.CenterVertically,
         ) {
             SaturnIconButton(
-                icon = SaturnBitChordIcons.SkipPrevious,
+                icon = SaturnPlayerIcons.SkipPrevious,
                 contentDescription = "Previous",
                 onClick = onPrevious,
                 tint = Color.White,
@@ -1312,7 +1352,7 @@ private fun YtNowPlayingContent(
                         label = "bcFullPlayPause",
                     ) { playing ->
                         Icon(
-                            imageVector = if (playing) SaturnBitChordIcons.Pause else SaturnBitChordIcons.Play,
+                            imageVector = if (playing) SaturnPlayerIcons.Pause else SaturnPlayerIcons.Play,
                             contentDescription = if (playing) "Pause" else "Play",
                             tint = Color.White,
                             modifier = Modifier.size(50.dp),
@@ -1321,7 +1361,7 @@ private fun YtNowPlayingContent(
                 }
             }
             SaturnIconButton(
-                icon = SaturnBitChordIcons.SkipNext,
+                icon = SaturnPlayerIcons.SkipNext,
                 contentDescription = "Next",
                 onClick = onNext,
                 tint = Color.White,
@@ -1342,7 +1382,7 @@ private fun YtNowPlayingContent(
             verticalAlignment = Alignment.CenterVertically,
         ) {
             SaturnIconButton(
-                icon = SaturnBitChordIcons.LyricsQuote,
+                icon = SaturnPlayerIcons.LyricsQuote,
                 contentDescription = "Lyrics",
                 onClick = onOpenLyrics,
                 tint = Color.White.copy(alpha = 0.74f),
@@ -1350,7 +1390,7 @@ private fun YtNowPlayingContent(
                 iconSize = 24.dp,
             )
             SaturnIconButton(
-                icon = SaturnBitChordIcons.Queue,
+                icon = SaturnPlayerIcons.Queue,
                 contentDescription = "Queue",
                 onClick = onOpenUpNext,
                 tint = Color.White.copy(alpha = 0.74f),
@@ -1920,7 +1960,7 @@ private fun YtQueueView(
                 contentAlignment = Alignment.Center,
             ) {
                 Icon(
-                    imageVector = if (isLiked) SaturnBitChordIcons.StarFilled else SaturnBitChordIcons.Star,
+                    imageVector = if (isLiked) SaturnPlayerIcons.StarFilled else SaturnPlayerIcons.Star,
                     contentDescription = "Favorite",
                     tint = if (isLiked) Color(0xFF1A1A1E) else Color.White,
                     modifier = Modifier.size(18.dp),
@@ -1940,7 +1980,7 @@ private fun YtQueueView(
                 contentAlignment = Alignment.Center,
             ) {
                 Icon(
-                    imageVector = SaturnBitChordIcons.MoreHoriz,
+                    imageVector = SaturnPlayerIcons.MoreHoriz,
                     contentDescription = "More options",
                     tint = Color.White,
                     modifier = Modifier.size(19.dp),
@@ -1958,21 +1998,21 @@ private fun YtQueueView(
             horizontalArrangement = Arrangement.spacedBy(10.dp),
         ) {
             AppleQueueModeButton(
-                icon = SaturnBitChordIcons.Shuffle,
+                icon = SaturnPlayerIcons.Shuffle,
                 contentDescription = "Shuffle",
                 active = state.shuffle,
                 onClick = onToggleShuffle,
                 modifier = Modifier.weight(1f),
             )
             AppleQueueModeButton(
-                icon = if (state.repeatMode == RepeatMode.ONE) SaturnBitChordIcons.RepeatOne else SaturnBitChordIcons.Repeat,
+                icon = if (state.repeatMode == RepeatMode.ONE) SaturnPlayerIcons.RepeatOne else SaturnPlayerIcons.Repeat,
                 contentDescription = "Repeat",
                 active = state.repeatMode != RepeatMode.OFF,
                 onClick = onCycleRepeat,
                 modifier = Modifier.weight(1f),
             )
             AppleQueueModeButton(
-                icon = SaturnBitChordIcons.Infinity,
+                icon = SaturnPlayerIcons.Infinity,
                 contentDescription = "AutoPlay",
                 active = state.radioEnabled,
                 onClick = onToggleRadio,
@@ -2192,7 +2232,7 @@ private fun YtQueueView(
                             contentAlignment = Alignment.Center,
                         ) {
                             Icon(
-                                imageVector = SaturnBitChordIcons.DragLines,
+                                imageVector = SaturnPlayerIcons.DragLines,
                                 contentDescription = "Hold to reorder",
                                 tint = if (isDragging) Color.White else Color.White.copy(alpha = 0.45f),
                                 modifier = Modifier.size(21.dp),
@@ -2236,7 +2276,7 @@ private fun YtQueueView(
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 SaturnIconButton(
-                    icon = SaturnBitChordIcons.SkipPrevious,
+                    icon = SaturnPlayerIcons.SkipPrevious,
                     contentDescription = "Previous",
                     onClick = onPrevious,
                     tint = Color.White,
@@ -2244,7 +2284,7 @@ private fun YtQueueView(
                     iconSize = 36.dp,
                 )
                 SaturnIconButton(
-                    icon = if (state.isPlaying) SaturnBitChordIcons.Pause else SaturnBitChordIcons.Play,
+                    icon = if (state.isPlaying) SaturnPlayerIcons.Pause else SaturnPlayerIcons.Play,
                     contentDescription = if (state.isPlaying) "Pause" else "Play",
                     onClick = onTogglePlay,
                     tint = Color.White,
@@ -2252,7 +2292,7 @@ private fun YtQueueView(
                     iconSize = 42.dp,
                 )
                 SaturnIconButton(
-                    icon = SaturnBitChordIcons.SkipNext,
+                    icon = SaturnPlayerIcons.SkipNext,
                     contentDescription = "Next",
                     onClick = onNext,
                     tint = Color.White,
@@ -2270,7 +2310,7 @@ private fun YtQueueView(
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 SaturnIconButton(
-                    icon = SaturnBitChordIcons.LyricsQuote,
+                    icon = SaturnPlayerIcons.LyricsQuote,
                     contentDescription = "Lyrics",
                     onClick = onOpenLyrics,
                     tint = Color.White.copy(alpha = 0.68f),
@@ -2278,7 +2318,7 @@ private fun YtQueueView(
                     iconSize = 23.dp,
                 )
                 SaturnIconButton(
-                    icon = SaturnBitChordIcons.AirPlay,
+                    icon = SaturnPlayerIcons.AirPlay,
                     contentDescription = "Audio output",
                     onClick = onOpenOutput,
                     tint = Color.White.copy(alpha = 0.68f),
@@ -2294,7 +2334,7 @@ private fun YtQueueView(
                     contentAlignment = Alignment.Center,
                 ) {
                     Icon(
-                        imageVector = SaturnBitChordIcons.Queue,
+                        imageVector = SaturnPlayerIcons.Queue,
                         contentDescription = "Close queue",
                         tint = Color(0xFF1C1C22),
                         modifier = Modifier.size(21.dp),
@@ -2711,7 +2751,7 @@ private fun TimerSheetContent(
                     )
                     if (selected) {
                         Icon(
-                            imageVector = SaturnBitChordIcons.Check,
+                            imageVector = SaturnPlayerIcons.Check,
                             contentDescription = "Selected",
                             tint = Color.White,
                             modifier = Modifier.size(19.dp),

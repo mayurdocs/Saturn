@@ -6,7 +6,7 @@ import androidx.lifecycle.viewModelScope
 import androidx.lifecycle.viewmodel.initializer
 import androidx.lifecycle.viewmodel.viewModelFactory
 import com.music.saturn.SaturnApplication
-import com.music.saturn.backend.BitChordMusicRepository
+import com.music.saturn.backend.SaturnMusicRepository
 import com.music.saturn.backend.SaturnRecommendationBrain
 import com.music.saturn.data.sample.SampleCatalog
 import com.music.saturn.domain.model.Album
@@ -179,7 +179,7 @@ class SearchViewModel(
                 val result = repository.searchByFilter(trimmed, activeFilter.name)
                 val mapped = when (activeFilter) {
                     SearchFilter.SONGS -> {
-                        val officialSongs = result.songs.filter { BitChordMusicRepository.isOfficialAudioSong(it) }
+                        val officialSongs = result.songs.filter { SaturnMusicRepository.isOfficialAudioSong(it) }
                         SearchResults(songs = officialSongs)
                     }
                     SearchFilter.ALBUMS -> SearchResults(albums = result.albums)
@@ -228,7 +228,7 @@ class SearchViewModel(
                 if (!query.value.trim().equals(activeQuery, ignoreCase = true) ||
                     filter.value != SearchFilter.SONGS
                 ) return@launch
-                val incoming = page.songs.filter { BitChordMusicRepository.isOfficialAudioSong(it) }
+                val incoming = page.songs.filter { SaturnMusicRepository.isOfficialAudioSong(it) }
                 val merged = (fetch.value.results.songs + incoming).distinctBy { it.id }
                 val nextToken = page.continuation?.takeIf { it != token }
                 val newResults = SearchResults(songs = merged)

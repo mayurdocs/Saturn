@@ -43,7 +43,7 @@ import androidx.compose.ui.unit.sp
 import com.music.bitchord.data.model.CARD_ART_PX
 import com.music.saturn.components.EmptyState
 import com.music.saturn.components.SaturnArtwork
-import com.music.saturn.components.SaturnBitChordIcons
+import com.music.saturn.components.SaturnPlayerIcons
 import com.music.saturn.components.formatDuration
 import com.music.saturn.components.pressScale
 import com.music.saturn.components.songClickable
@@ -187,7 +187,7 @@ fun HistoryScreen(
                             contentAlignment = Alignment.Center,
                         ) {
                             Icon(
-                                imageVector = SaturnBitChordIcons.Infinity,
+                                imageVector = SaturnPlayerIcons.Infinity,
                                 contentDescription = "Start mix",
                                 tint = muted,
                                 modifier = Modifier.size(18.dp),

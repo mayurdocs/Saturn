@@ -102,7 +102,7 @@ import com.music.saturn.R
 import com.music.saturn.backend.ConnectedAccount
 import com.music.saturn.backend.UserProfile
 import com.music.saturn.components.SaturnArtwork
-import com.music.saturn.components.SaturnBitChordIcons
+import com.music.saturn.components.SaturnPlayerIcons
 import com.music.saturn.components.pressScale
 import com.music.saturn.domain.model.Artist
 import kotlinx.coroutines.delay
@@ -823,7 +823,7 @@ private fun FavoriteArtistsCard(
             verticalAlignment = Alignment.CenterVertically,
         ) {
             Icon(
-                imageVector = SaturnBitChordIcons.SearchOutline,
+                imageVector = SaturnPlayerIcons.SearchOutline,
                 contentDescription = null,
                 tint = muted,
                 modifier = Modifier.size(18.dp),
@@ -927,7 +927,7 @@ private fun FavoriteArtistsCard(
                                     contentAlignment = Alignment.Center,
                                 ) {
                                     Icon(
-                                        imageVector = SaturnBitChordIcons.Check,
+                                        imageVector = SaturnPlayerIcons.Check,
                                         contentDescription = "Selected",
                                         tint = bg,
                                         modifier = Modifier.size(14.dp),
@@ -1082,7 +1082,7 @@ private fun AccountSignInCard(
                         contentAlignment = Alignment.Center,
                     ) {
                         Icon(
-                            imageVector = SaturnBitChordIcons.Check,
+                            imageVector = SaturnPlayerIcons.Check,
                             contentDescription = "Connected",
                             tint = bg,
                             modifier = Modifier.size(14.dp),

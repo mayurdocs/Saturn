@@ -70,6 +70,12 @@ interface PlaybackEngine {
     val sleepTimerMillisLeft: StateFlow<Long?> get() = kotlinx.coroutines.flow.MutableStateFlow(null)
     val videoPlayer: androidx.media3.common.Player? get() = null
 
+    /**
+     * Exact playhead position in milliseconds sampled directly from the player without waiting
+     * for throttled StateFlow ticks. Safe to call from the main thread (e.g. synced lyrics).
+     */
+    fun currentPositionMs(): Long = state.value.positionMs
+
     /** Loads a queue without starting audio. Call [play] to begin. */
     fun setQueue(songs: List<Song>, startIndex: Int)
     fun play()

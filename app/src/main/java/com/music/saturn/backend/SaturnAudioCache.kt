@@ -37,7 +37,7 @@ import java.util.concurrent.ConcurrentHashMap
  * and prefetch so HTTP connections and TLS sessions stay warm.
  */
 @UnstableApi
-class BitChordAudioCache(
+class SaturnAudioCache(
     context: Context,
     maxBytes: Long = DEFAULT_MAX_BYTES,
 ) {
@@ -210,8 +210,8 @@ class BitChordAudioCache(
 
     /** Network-aware warm byte size so Data Saver downloads 0 bytes and Wi-Fi warms cleanly. */
     fun adaptivePrefetchBytes(): Long = when {
-        BitChordBridge.isDataSaver() -> 0L
-        BitChordBridge.isMetered() -> METERED_PREFETCH_BYTES
+        SaturnBridge.isDataSaver() -> 0L
+        SaturnBridge.isMetered() -> METERED_PREFETCH_BYTES
         else -> WIFI_PREFETCH_BYTES
     }
 

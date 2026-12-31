@@ -33,9 +33,14 @@ import com.music.saturn.player.RepeatMode
 import com.music.saturn.provider.AccountSyncSummary
 import com.music.saturn.provider.ProviderKind
 import com.music.bitchord.data.innertube.Innertube
+import com.music.bitchord.data.model.LikeStatus
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.async
 import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.withTimeout
 import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.coroutines.flow.Flow
@@ -56,10 +61,10 @@ import java.util.concurrent.ConcurrentHashMap
  * Full [MusicRepository] implementation powered directly by BitChord's backend:
  * - [YtMusicRepository] for Home, Search, Suggestions, Albums, Artists, Playlists, and Radio
  * - [LyricsRepository] for parallel racing across 10+ word-synced lyrics providers
- * - [BitChordDatabase] for instant offline persistence of likes, history, library, lyrics, and queue
+ * - [SaturnDatabase] for instant offline persistence of likes, history, library, lyrics, and queue
  */
-class BitChordMusicRepository(
-    private val database: BitChordDatabase,
+class SaturnMusicRepository(
+    private val database: SaturnDatabase,
     private val playlistStore: UserPlaylistStore? = null,
     private val subscribedArtistsStore: SubscribedArtistsStore? = null,
     private val brain: SaturnRecommendationBrain? = null,
@@ -83,6 +88,7 @@ class BitChordMusicRepository(
     private val lyricsMemory = ConcurrentHashMap<String, Lyrics>()
     private val homeMutex = Mutex()
     private val persistMutex = Mutex()
+    private val syncScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val json = Json { ignoreUnknownKeys = true; isLenient = true }
 
     private val homeCacheFile: File? = cacheDir?.let { File(it, "saturn_home_feed_cache.json") }
@@ -137,7 +143,7 @@ class BitChordMusicRepository(
 
     suspend fun warmUp() {
         runCatching { cachedDao.getAll() }.getOrNull()?.forEach { entity ->
-            songCache[entity.id] = BitChordMappers.fromCachedEntity(entity)
+            songCache[entity.id] = SaturnMappers.fromCachedEntity(entity)
         }
         // Load last good HomeFeed snapshot from disk ONLY if it matches the current account mode.
         val signedIn = isSignedInNow()
@@ -164,6 +170,11 @@ class BitChordMusicRepository(
         val source: String = RecommendationSource.SATURN_GUEST.name,
         val heroSongs: List<CachedSongDto> = emptyList(),
         val quickPicks: List<CachedSongDto> = emptyList(),
+        val listenAgain: List<CachedSongDto> = emptyList(),
+        val coversAndRemixes: List<CachedSongDto> = emptyList(),
+        val trendingSongs: List<CachedSongDto> = emptyList(),
+        val albumsForYou: List<CachedAlbumDto> = emptyList(),
+        val musicVideos: List<CachedSongDto> = emptyList(),
         val playlists: List<CachedPlaylistDto> = emptyList(),
         val albums: List<CachedAlbumDto> = emptyList(),
         val artists: List<CachedArtistDto> = emptyList(),
@@ -214,6 +225,20 @@ class BitChordMusicRepository(
         val artworkUrl: String? = null,
     )
 
+    private fun Song.toCachedDto() = CachedSongDto(
+        id = id, title = title, artistId = artistId, artistName = artistName,
+        albumId = albumId, albumTitle = albumTitle, durationSeconds = durationSeconds,
+        year = year, genre = genre, videoId = videoId, artworkUrl = artworkUrl,
+    )
+
+    private fun CachedSongDto.toSong() = Song(
+        id = id, title = title, artistId = artistId, artistName = artistName,
+        albumId = albumId, albumTitle = albumTitle,
+        artworkRes = SaturnMappers.FALLBACK_ART, durationSeconds = durationSeconds,
+        trackNumber = 1, year = year, genre = genre,
+        videoId = videoId, artworkUrl = artworkUrl,
+    )
+
     private fun saveHomeFeedSnapshot(feed: HomeFeed, isSignedIn: Boolean, cachedAtMs: Long) {
         val file = homeCacheFile ?: return
         runCatching {
@@ -221,20 +246,18 @@ class BitChordMusicRepository(
                 isSignedIn = isSignedIn,
                 cachedAtMs = cachedAtMs,
                 source = feed.source.name,
-                heroSongs = feed.heroSongs.take(20).map { s ->
-                    CachedSongDto(
-                        id = s.id, title = s.title, artistId = s.artistId, artistName = s.artistName,
-                        albumId = s.albumId, albumTitle = s.albumTitle, durationSeconds = s.durationSeconds,
-                        year = s.year, genre = s.genre, videoId = s.videoId, artworkUrl = s.artworkUrl,
+                heroSongs = feed.heroSongs.take(20).map { it.toCachedDto() },
+                quickPicks = feed.quickPicks.take(25).map { it.toCachedDto() },
+                listenAgain = feed.listenAgain.take(20).map { it.toCachedDto() },
+                coversAndRemixes = feed.coversAndRemixes.take(20).map { it.toCachedDto() },
+                trendingSongs = feed.trendingSongs.take(20).map { it.toCachedDto() },
+                albumsForYou = feed.albumsForYou.take(12).map { a ->
+                    CachedAlbumDto(
+                        id = a.id, title = a.title, artistId = a.artistId, artistName = a.artistName,
+                        year = a.year, artworkUrl = a.artworkUrl, description = a.description,
                     )
                 },
-                quickPicks = feed.quickPicks.take(25).map { s ->
-                    CachedSongDto(
-                        id = s.id, title = s.title, artistId = s.artistId, artistName = s.artistName,
-                        albumId = s.albumId, albumTitle = s.albumTitle, durationSeconds = s.durationSeconds,
-                        year = s.year, genre = s.genre, videoId = s.videoId, artworkUrl = s.artworkUrl,
-                    )
-                },
+                musicVideos = feed.musicVideos.take(16).map { it.toCachedDto() },
                 playlists = feed.playlists.take(12).map { p ->
                     CachedPlaylistDto(
                         id = p.id, title = p.title, description = p.description,
@@ -273,42 +296,37 @@ class BitChordMusicRepository(
                 RecommendationSource.SATURN_GUEST
             }
             val feed = HomeFeed(
-                heroSongs = dto.heroSongs.map { s ->
-                    Song(
-                        id = s.id, title = s.title, artistId = s.artistId, artistName = s.artistName,
-                        albumId = s.albumId, albumTitle = s.albumTitle,
-                        artworkRes = BitChordMappers.FALLBACK_ART, durationSeconds = s.durationSeconds,
-                        trackNumber = 1, year = s.year, genre = s.genre,
-                        videoId = s.videoId, artworkUrl = s.artworkUrl,
+                heroSongs = dto.heroSongs.map { it.toSong() },
+                quickPicks = dto.quickPicks.map { it.toSong() },
+                listenAgain = dto.listenAgain.map { it.toSong() },
+                coversAndRemixes = dto.coversAndRemixes.map { it.toSong() },
+                trendingSongs = dto.trendingSongs.map { it.toSong() },
+                albumsForYou = dto.albumsForYou.map { a ->
+                    Album(
+                        id = a.id, title = a.title, artistId = a.artistId, artistName = a.artistName,
+                        artworkRes = SaturnMappers.FALLBACK_ART, year = a.year, genre = "",
+                        songIds = emptyList(), description = a.description, artworkUrl = a.artworkUrl,
                     )
                 },
-                quickPicks = dto.quickPicks.map { s ->
-                    Song(
-                        id = s.id, title = s.title, artistId = s.artistId, artistName = s.artistName,
-                        albumId = s.albumId, albumTitle = s.albumTitle,
-                        artworkRes = BitChordMappers.FALLBACK_ART, durationSeconds = s.durationSeconds,
-                        trackNumber = 1, year = s.year, genre = s.genre,
-                        videoId = s.videoId, artworkUrl = s.artworkUrl,
-                    )
-                },
+                musicVideos = dto.musicVideos.map { it.toSong() },
                 playlists = dto.playlists.map { p ->
                     Playlist(
                         id = p.id, title = p.title, description = p.description,
-                        artworkRes = BitChordMappers.FALLBACK_ART, songIds = emptyList(),
+                        artworkRes = SaturnMappers.FALLBACK_ART, songIds = emptyList(),
                         curator = p.curator, artworkUrl = p.artworkUrl, trackCount = p.trackCount,
                     )
                 },
                 albums = dto.albums.map { a ->
                     Album(
                         id = a.id, title = a.title, artistId = a.artistId, artistName = a.artistName,
-                        artworkRes = BitChordMappers.FALLBACK_ART, year = a.year, genre = "",
+                        artworkRes = SaturnMappers.FALLBACK_ART, year = a.year, genre = "",
                         songIds = emptyList(), description = a.description, artworkUrl = a.artworkUrl,
                     )
                 },
                 artists = dto.artists.map { ar ->
                     Artist(
                         id = ar.id, name = ar.name,
-                        artworkRes = BitChordMappers.FALLBACK_ART,
+                        artworkRes = SaturnMappers.FALLBACK_ART,
                         genre = ar.genre, tagline = ar.tagline,
                         songIds = emptyList(), artworkUrl = ar.artworkUrl,
                     )
@@ -364,7 +382,7 @@ class BitChordMusicRepository(
                     id = row.itemId,
                     title = row.title,
                     description = row.subtitle,
-                    artworkRes = BitChordMappers.FALLBACK_ART,
+                    artworkRes = SaturnMappers.FALLBACK_ART,
                     songIds = emptyList(),
                     curator = row.description,
                     artworkUrl = row.artworkUrl,
@@ -378,7 +396,7 @@ class BitChordMusicRepository(
                     id = up.id,
                     title = up.title,
                     description = if (up.songIds.size == 1) "1 song" else "${up.songIds.size} songs",
-                    artworkRes = BitChordMappers.FALLBACK_ART,
+                    artworkRes = SaturnMappers.FALLBACK_ART,
                     songIds = up.songIds,
                     curator = "Your playlist",
                     artworkUrl = up.artworkUrl,
@@ -396,7 +414,7 @@ class BitChordMusicRepository(
                 title = row.title,
                 artistId = "lib:${row.itemId}",
                 artistName = row.description,
-                artworkRes = BitChordMappers.FALLBACK_ART,
+                artworkRes = SaturnMappers.FALLBACK_ART,
                 year = 0,
                 genre = "",
                 songIds = emptyList(),
@@ -412,7 +430,7 @@ class BitChordMusicRepository(
                 Artist(
                     id = row.itemId,
                     name = row.title,
-                    artworkRes = BitChordMappers.FALLBACK_ART,
+                    artworkRes = SaturnMappers.FALLBACK_ART,
                     genre = row.subtitle,
                     tagline = row.description,
                     songIds = emptyList(),
@@ -426,7 +444,7 @@ class BitChordMusicRepository(
                 Artist(
                     id = sa.id,
                     name = sa.name,
-                    artworkRes = BitChordMappers.FALLBACK_ART,
+                    artworkRes = SaturnMappers.FALLBACK_ART,
                     genre = sa.subtitle,
                     tagline = "Subscribed",
                     songIds = emptyList(),
@@ -439,12 +457,25 @@ class BitChordMusicRepository(
 
     override suspend fun toggleLike(songId: String) {
         val target = song(songId) ?: return
-        if (likedDao.exists(songId)) {
+        val nowLiked = if (likedDao.exists(songId)) {
             likedDao.delete(songId)
             brain?.recordLikeChange(target, liked = false)
+            false
         } else {
             likedDao.insert(LikedSongEntity(songId, System.currentTimeMillis()))
             brain?.recordLikeChange(target, liked = true)
+            true
+        }
+        val videoId = target.videoId?.takeIf { it.isNotBlank() }
+        if (isSignedInNow() && videoId != null) {
+            syncScope.launch {
+                runCatching {
+                    Innertube.rate(
+                        videoId = videoId,
+                        status = if (nowLiked) LikeStatus.LIKE else LikeStatus.INDIFFERENT,
+                    )
+                }
+            }
         }
     }
 
@@ -519,7 +550,10 @@ class BitChordMusicRepository(
             } else {
                 loadGuestHomeFeed(epoch = brain?.currentRefreshEpoch() ?: 0)
             }
-            rememberSongs(feed.heroSongs + feed.quickPicks)
+            rememberSongs(
+                feed.heroSongs + feed.quickPicks + feed.listenAgain +
+                    feed.coversAndRemixes + feed.trendingSongs + feed.musicVideos,
+            )
             homeTasteSignature = sig
             homeCache = feed
             homeCacheSignedIn = lockedSignedIn
@@ -565,7 +599,7 @@ class BitChordMusicRepository(
 
             // 1) Merge liked songs without deleting local likes.
             val likedMapped = libPage?.likedSongs.orEmpty()
-                .mapNotNull { BitChordMappers.toSaturnSong(it) }
+                .mapNotNull { SaturnMappers.toSaturnSong(it) }
             if (likedMapped.isNotEmpty()) {
                 rememberSongs(likedMapped)
                 val now = System.currentTimeMillis()
@@ -632,10 +666,22 @@ class BitChordMusicRepository(
                 runCatching { libraryDao.upsertAll(shelfEntities) }
             }
 
-            // 3) Seed listening history into local recommendation brain.
-            val histMapped = ytHistory.mapNotNull { BitChordMappers.toSaturnSong(it) }
+            // 3) Merge real YouTube Music listening history into recentDao (never clobbering newer local plays)
+            //    and seed it into the local recommendation brain.
+            val histMapped = ytHistory.mapNotNull { SaturnMappers.toSaturnSong(it) }
             if (histMapped.isNotEmpty()) {
                 rememberSongs(histMapped)
+                val existingPlayedAt = runCatching {
+                    recentDao.getRecent().associate { it.songId to it.playedAt }
+                }.getOrDefault(emptyMap())
+                val baseTs = System.currentTimeMillis() - 60_000L
+                histMapped.take(30).forEachIndexed { idx, s ->
+                    val existing = existingPlayedAt[s.id]
+                    // Only insert remote tracks not played more recently in this session.
+                    if (existing == null) {
+                        runCatching { recentDao.upsert(RecentSongEntity(s.id, baseTs - idx * 1_000L, 0L)) }
+                    }
+                }
                 brain?.seedFromHistory(histMapped)
             }
 
@@ -645,7 +691,7 @@ class BitChordMusicRepository(
                 playlistsSynced = plCount,
                 historySynced = histMapped.size,
                 usedFallbackToGuest = false,
-                message = "Synced ${likedMapped.size} likes, $plCount playlists",
+                message = "Synced ${likedMapped.size} likes, $plCount playlists, ${histMapped.size} history",
             )
         } catch (e: CancellationException) {
             throw e
@@ -697,23 +743,23 @@ class BitChordMusicRepository(
                     if (item.isVideo || (!signedIn && (hasVideoMarker(item.title) || isVideoSubtitle(item.subtitle)))) return@forEach
                     when {
                         item.videoId != null && (signedIn || isOfficialAudioShelfItem(item)) -> {
-                            BitChordMappers.shelfItemToSong(item)
+                            SaturnMappers.shelfItemToSong(item)
                                 ?.takeIf { signedIn || isOfficialAudioSong(it) }
                                 ?.let { s ->
                                     if (isQuick) quickPicks.putIfAbsent(s.id, s) else heroSongs.putIfAbsent(s.id, s)
                                 }
                         }
                         item.browseId?.startsWith("UC") == true && (signedIn || isOfficialAudioHost(item.thumbnailUrl)) -> {
-                            BitChordMappers.shelfItemToArtist(item)?.let { artists.putIfAbsent(it.id, it) }
+                            SaturnMappers.shelfItemToArtist(item)?.let { artists.putIfAbsent(it.id, it) }
                         }
                         item.browseId?.startsWith("MPRE") == true || titleLower.contains("album") -> {
                             if (signedIn || isOfficialAudioHost(item.thumbnailUrl)) {
-                                BitChordMappers.shelfItemToAlbum(item)?.let { albums.putIfAbsent(it.id, it) }
+                                SaturnMappers.shelfItemToAlbum(item)?.let { albums.putIfAbsent(it.id, it) }
                             }
                         }
                         item.browseId != null && !item.browseId.startsWith("FE") && !item.browseId.startsWith("MPSP") -> {
                             if (signedIn || isOfficialAudioHost(item.thumbnailUrl)) {
-                                BitChordMappers.shelfItemToPlaylist(item)?.let { playlists.putIfAbsent(it.id, it) }
+                                SaturnMappers.shelfItemToPlaylist(item)?.let { playlists.putIfAbsent(it.id, it) }
                             }
                         }
                     }
@@ -765,11 +811,11 @@ class BitChordMusicRepository(
                     officialTracks.forEach { quickPicks.putIfAbsent(it.id, it) }
                 }
                 plJob.await().filterIsInstance<SearchResult.Browse>().forEach { res ->
-                    BitChordMappers.browseItemToPlaylist(res.item)?.let { playlists.putIfAbsent(it.id, it) }
+                    SaturnMappers.browseItemToPlaylist(res.item)?.let { playlists.putIfAbsent(it.id, it) }
                 }
                 albJob.await().filterIsInstance<SearchResult.Browse>().forEach { res ->
                     if (!hasVideoMarker(res.item.title)) {
-                        BitChordMappers.browseItemToAlbum(res.item)?.let { albums.putIfAbsent(it.id, it) }
+                        SaturnMappers.browseItemToAlbum(res.item)?.let { albums.putIfAbsent(it.id, it) }
                     }
                 }
             }
@@ -854,7 +900,7 @@ class BitChordMusicRepository(
                 )
             }
             if (recentShelf != null) {
-                val recentSongs = recentShelf.items.mapNotNull { BitChordMappers.shelfItemToSong(it) }
+                val recentSongs = recentShelf.items.mapNotNull { SaturnMappers.shelfItemToSong(it) }
                 if (recentSongs.isNotEmpty()) {
                     return@coroutineScope HomeFeed(
                         heroSongs = recentSongs.take(20),
@@ -883,49 +929,131 @@ class BitChordMusicRepository(
             ?: home.continuation?.takeIf { it.isNotBlank() }
 
         val moreShelves = continuationFeed?.shelves.orEmpty()
+        val extraContinuationShelves = continuationFeed?.continuation
+            ?.takeIf { it.isNotBlank() && it != home.continuation }
+            ?.let { token ->
+                withTimeoutOrNull(6_000) { YtMusicRepository.moreHome(token).getOrNull() }?.shelves.orEmpty()
+            }.orEmpty()
         val accountShelves = if (forceRefresh && moreShelves.isNotEmpty()) {
-            moreShelves + home.shelves
+            moreShelves + home.shelves + extraContinuationShelves
         } else {
-            home.shelves + moreShelves
+            home.shelves + moreShelves + extraContinuationShelves
         }
         val allShelves = listOfNotNull(recentShelf) + accountShelves + supplementShelves
 
         // Quick Picks directly from YouTube Music's own helper & order (no Saturn brain).
         val quickPickSongs = LinkedHashMap<String, Song>()
         YtMusicRepository.quickPicksFromHome(accountShelves, excludeSongIds = emptySet())
-            .mapNotNull { BitChordMappers.toSaturnSong(it) }
+            .mapNotNull { SaturnMappers.toSaturnSong(it) }
             .forEach { quickPickSongs.putIfAbsent(it.id, it) }
 
         val heroSongs = LinkedHashMap<String, Song>()
+        val listenAgainSongs = LinkedHashMap<String, Song>()
+        val coversAndRemixesSongs = LinkedHashMap<String, Song>()
+        val trendingSongsMap = LinkedHashMap<String, Song>()
+        val albumsForYouMap = LinkedHashMap<String, Album>()
+        val musicVideosMap = LinkedHashMap<String, Song>()
         val playlists = LinkedHashMap<String, Playlist>()
         val albums = LinkedHashMap<String, Album>()
         val artists = LinkedHashMap<String, Artist>()
 
+        recentShelf?.items.orEmpty().forEach { item ->
+            SaturnMappers.shelfItemToSong(item)?.let { listenAgainSongs.putIfAbsent(it.id, it) }
+        }
+
         allShelves.forEach { shelf ->
             val titleLower = shelf.title.lowercase()
-            if (shelf.layout == ShelfLayout.VIDEO || isVideoShelfTitle(titleLower)) return@forEach
+            val isVideoShelf = shelf.layout == ShelfLayout.VIDEO || isVideoShelfTitle(titleLower)
+            val isListenAgainShelf = titleLower.contains("listen again") || titleLower.contains("recently played")
+            val isCoversShelf = titleLower.contains("cover") || titleLower.contains("remix")
+            val isTrendingShelf = titleLower.contains("trending") || titleLower.contains("top songs") ||
+                titleLower.contains("top music") || titleLower.contains("chart")
+            val isAlbumsForYouShelf = titleLower.contains("albums for you") || titleLower.contains("recommended album") ||
+                titleLower.contains("album") || titleLower.contains("new release")
             val isQuickShelf = shelf.layout == ShelfLayout.LIST || titleLower.contains("quick pick")
+
             shelf.items.forEach { item ->
-                if (item.isVideo) return@forEach
+                if (isVideoShelf || item.isVideo) {
+                    if (item.videoId != null) {
+                        SaturnMappers.shelfItemToSong(item)?.let { musicVideosMap.putIfAbsent(it.id, it) }
+                    }
+                    return@forEach
+                }
                 when {
                     item.videoId != null -> {
-                        val s = BitChordMappers.shelfItemToSong(item) ?: return@forEach
-                        if (isQuickShelf) {
-                            quickPickSongs.putIfAbsent(s.id, s)
-                        } else {
-                            heroSongs.putIfAbsent(s.id, s)
+                        val s = SaturnMappers.shelfItemToSong(item) ?: return@forEach
+                        when {
+                            isListenAgainShelf -> listenAgainSongs.putIfAbsent(s.id, s)
+                            isCoversShelf -> coversAndRemixesSongs.putIfAbsent(s.id, s)
+                            isTrendingShelf -> trendingSongsMap.putIfAbsent(s.id, s)
+                            isQuickShelf -> quickPickSongs.putIfAbsent(s.id, s)
                         }
+                        if (!isQuickShelf) heroSongs.putIfAbsent(s.id, s)
                     }
                     item.browseId?.startsWith("UC") == true -> {
-                        BitChordMappers.shelfItemToArtist(item)?.let { artists.putIfAbsent(it.id, it) }
+                        SaturnMappers.shelfItemToArtist(item)?.let { artists.putIfAbsent(it.id, it) }
                     }
-                    item.browseId?.startsWith("MPRE") == true || titleLower.contains("album") || titleLower.contains("release") -> {
-                        BitChordMappers.shelfItemToAlbum(item)?.let { albums.putIfAbsent(it.id, it) }
+                    item.browseId?.startsWith("MPRE") == true || isAlbumsForYouShelf -> {
+                        SaturnMappers.shelfItemToAlbum(item)?.let {
+                            albums.putIfAbsent(it.id, it)
+                            if (isAlbumsForYouShelf || item.browseId?.startsWith("MPRE") == true) {
+                                albumsForYouMap.putIfAbsent(it.id, it)
+                            }
+                        }
                     }
                     item.browseId != null && !item.browseId.startsWith("MPSP") && !item.browseId.startsWith("FE") -> {
-                        BitChordMappers.shelfItemToPlaylist(item)?.let { playlists.putIfAbsent(it.id, it) }
+                        SaturnMappers.shelfItemToPlaylist(item)?.let { playlists.putIfAbsent(it.id, it) }
                     }
                 }
+            }
+        }
+
+        // Fill any requested shelf missing from page 1 using real authenticated YouTube Music queries.
+        val coversFallbackJob = if (coversAndRemixesSongs.size < 4) {
+            async {
+                withTimeoutOrNull(7_000) {
+                    YtMusicRepository.searchPage("covers and remixes", SearchFilter.SONGS, anonymous = false).getOrNull()?.rows.orEmpty()
+                }.orEmpty()
+            }
+        } else null
+        val trendingFallbackJob = if (trendingSongsMap.size < 4) {
+            async {
+                withTimeoutOrNull(7_000) {
+                    YtMusicRepository.searchPage("trending music", SearchFilter.SONGS, anonymous = false).getOrNull()?.rows.orEmpty()
+                }.orEmpty()
+            }
+        } else null
+        val videosFallbackJob = if (musicVideosMap.size < 4) {
+            async {
+                withTimeoutOrNull(7_000) {
+                    YtMusicRepository.searchPage("official music videos", SearchFilter.VIDEOS, anonymous = false).getOrNull()?.rows.orEmpty()
+                }.orEmpty()
+            }
+        } else null
+        val albumsFallbackJob = if (albumsForYouMap.size < 4) {
+            async {
+                withTimeoutOrNull(7_000) {
+                    YtMusicRepository.searchPage("top albums", SearchFilter.ALBUMS, anonymous = false).getOrNull()?.rows.orEmpty()
+                }.orEmpty()
+            }
+        } else null
+
+        coversFallbackJob?.await()?.forEach { res ->
+            val raw = (res as? SearchResult.TopTrack)?.song ?: (res as? SearchResult.Track)?.song
+            raw?.let { SaturnMappers.toSaturnSong(it) }?.let { coversAndRemixesSongs.putIfAbsent(it.id, it) }
+        }
+        trendingFallbackJob?.await()?.forEach { res ->
+            val raw = (res as? SearchResult.TopTrack)?.song ?: (res as? SearchResult.Track)?.song
+            raw?.let { SaturnMappers.toSaturnSong(it) }?.let { trendingSongsMap.putIfAbsent(it.id, it) }
+        }
+        videosFallbackJob?.await()?.forEach { res ->
+            val raw = (res as? SearchResult.TopTrack)?.song ?: (res as? SearchResult.Track)?.song
+            raw?.let { SaturnMappers.toSaturnSong(it) }?.let { musicVideosMap.putIfAbsent(it.id, it) }
+        }
+        albumsFallbackJob?.await()?.filterIsInstance<SearchResult.Browse>()?.forEach { res ->
+            SaturnMappers.browseItemToAlbum(res.item)?.let {
+                albumsForYouMap.putIfAbsent(it.id, it)
+                albums.putIfAbsent(it.id, it)
             }
         }
 
@@ -958,6 +1086,11 @@ class BitChordMusicRepository(
         HomeFeed(
             heroSongs = finalHero,
             quickPicks = finalQuick,
+            listenAgain = listenAgainSongs.values.take(16),
+            coversAndRemixes = rotateSlice(coversAndRemixesSongs.values.toList(), limit = 16, step = 3),
+            trendingSongs = rotateSlice(trendingSongsMap.values.toList(), limit = 20, step = 4),
+            albumsForYou = albumsForYouMap.values.take(14).ifEmpty { albums.values.take(14) },
+            musicVideos = rotateSlice(musicVideosMap.values.toList(), limit = 16, step = 3),
             playlists = playlists.values.take(12),
             albums = albums.values.take(12),
             artists = artists.values.take(12),
@@ -966,100 +1099,25 @@ class BitChordMusicRepository(
         )
     }
 
-    /** Guest engine: SATURN's own [SaturnRecommendationBrain] discovery feed (unchanged). */
+    /**
+     * No-account YouTube Music engine: mimics an authentic logged-out YouTube Music session
+     * using Google's anonymous `visitorData` + `FEmusic_home` / `FEmusic_explore` / `FEmusic_new_releases`
+     * / `FEmusic_charts` so every Home shelf stays linked straight to YouTube Music even without login.
+     */
     private suspend fun loadGuestHomeFeed(epoch: Int = 0): HomeFeed = coroutineScope {
-        // 1) Read user listening history + multi-signal brain profile (completions, skips, likes,
-        //    playlist adds, searches, subscriptions, mood taps, time-of-day bucket & refresh epoch).
+        runCatching { Innertube.ensureVisitorData() }
+
         val recentRows = runCatching { recentDao.getRecent() }.getOrDefault(emptyList())
-        val likedRows = runCatching { likedDao.getRecent() }.getOrDefault(emptyList())
         val cachedMap = runCatching { cachedDao.getAll() }.getOrDefault(emptyList())
-            .associate { it.id to BitChordMappers.fromCachedEntity(it) }
-        val recentSongs = recentRows.mapNotNull { cachedMap[it.songId] ?: songCache[it.songId] }
-        val likedSongs = likedRows.mapNotNull { cachedMap[it.songId] ?: songCache[it.songId] }
-        val recentIds = recentSongs.map { it.id }.toSet()
+            .associate { it.id to SaturnMappers.fromCachedEntity(it) }
+        val localRecentSongs = recentRows.mapNotNull { cachedMap[it.songId] ?: songCache[it.songId] }
+            .filter { it.videoId != null }
+            .distinctBy { it.id }
 
-        val profile = brain?.buildDiscoveryProfile(
-            fallbackRecent = recentSongs,
-            fallbackLiked = likedSongs,
-            refreshEpoch = epoch,
-        )
-
-        val seedVideoIds = profile?.seedVideoIds?.takeIf { it.isNotEmpty() } ?: run {
-            val seedCandidates = (recentSongs.take(8) + likedSongs.take(8) + recentSongs.drop(8) + likedSongs.drop(8))
-                .filter { !it.videoId.isNullOrBlank() }
-                .distinctBy { it.id }
-            val officialSeeds = seedCandidates.filter { isOfficialAudioSong(it) }
-            (officialSeeds + seedCandidates).distinctBy { it.id }.mapNotNull { it.videoId }.take(3)
-        }
-
-        val topArtistNames = profile?.topArtists?.takeIf { it.isNotEmpty() } ?: run {
-            val artistCounts = LinkedHashMap<String, Int>()
-            (likedSongs + recentSongs).forEach { song ->
-                val name = song.artistName.trim()
-                if (name.isNotBlank() && !name.equals("Unknown artist", true) && !name.equals("YouTube Music", true)) {
-                    artistCounts[name] = (artistCounts[name] ?: 0) + 1
-                }
-            }
-            artistCounts.entries.sortedByDescending { it.value }.map { it.key }.take(2)
-        }
-
-        val discoveryQueries = profile?.discoveryQueries.orEmpty()
-
-        // 2) Fetch personalized radios, top-artist releases, search-intent/time-of-day discovery,
-        //    and Home/New Releases in parallel — strictly official audio releases!
-        val radioJobs = seedVideoIds.take(3).map { vid ->
-            async { withTimeoutOrNull(8_000) { YtMusicRepository.radio(vid).getOrDefault(emptyList()) }.orEmpty() }
-        }
-        val artistSongJobs = topArtistNames.take(3).map { name ->
-            async { withTimeoutOrNull(7_000) { YtMusicRepository.search(name, SearchFilter.SONGS).getOrDefault(emptyList()) }.orEmpty() }
-        }
-        val artistAlbumJobs = topArtistNames.take(2).map { name ->
-            async { withTimeoutOrNull(7_000) { YtMusicRepository.search(name, SearchFilter.ALBUMS).getOrDefault(emptyList()) }.orEmpty() }
-        }
-        val discoveryQueryJobs = discoveryQueries.take(2).map { q ->
-            async { withTimeoutOrNull(7_000) { YtMusicRepository.search(q, SearchFilter.SONGS).getOrDefault(emptyList()) }.orEmpty() }
-        }
         val homeJob = async { withTimeoutOrNull(9_000) { YtMusicRepository.home().getOrNull() } }
         val newReleasesJob = async { withTimeoutOrNull(8_000) { YtMusicRepository.homeSupplement("FEmusic_new_releases").getOrNull().orEmpty() }.orEmpty() }
         val exploreJob = async { withTimeoutOrNull(8_000) { YtMusicRepository.homeSupplement("FEmusic_explore").getOrNull().orEmpty() }.orEmpty() }
-
-        val personalizedRadioLists = radioJobs.map { job ->
-            job.await()
-                .filter { isOfficialAudioTrack(it) }
-                .mapNotNull { BitChordMappers.toSaturnSong(it) }
-                .filter { isOfficialAudioSong(it) }
-        }
-        val personalizedSongs = LinkedHashMap<String, Song>()
-        val maxRadioLen = personalizedRadioLists.maxOfOrNull { it.size } ?: 0
-        for (i in 0 until maxRadioLen) {
-            for (list in personalizedRadioLists) {
-                val song = list.getOrNull(i) ?: continue
-                if (song.id !in recentIds) {
-                    personalizedSongs.putIfAbsent(song.id, song)
-                }
-            }
-        }
-        val discoverySongs = LinkedHashMap<String, Song>()
-        discoveryQueryJobs.forEach { job ->
-            extractOfficialSongs(job.await()).forEach { s ->
-                discoverySongs.putIfAbsent(s.id, s)
-            }
-        }
-        val artistOfficialSongs = LinkedHashMap<String, Song>()
-        artistSongJobs.forEach { job ->
-            extractOfficialSongs(job.await()).forEach { s ->
-                artistOfficialSongs.putIfAbsent(s.id, s)
-            }
-        }
-
-        val personalAlbums = LinkedHashMap<String, Album>()
-        artistAlbumJobs.forEach { job ->
-            job.await().filterIsInstance<SearchResult.Browse>().forEach { res ->
-                if (!hasVideoMarker(res.item.title) && isOfficialAudioHost(res.item.thumbnailUrl)) {
-                    BitChordMappers.browseItemToAlbum(res.item)?.let { personalAlbums.putIfAbsent(it.id, it) }
-                }
-            }
-        }
+        val chartsJob = async { withTimeoutOrNull(8_000) { YtMusicRepository.homeSupplement("FEmusic_charts").getOrNull().orEmpty() }.orEmpty() }
 
         val home = homeJob.await()
         home?.chips?.forEach { chip ->
@@ -1067,138 +1125,142 @@ class BitChordMusicRepository(
                 homeChipParams[chip.title.lowercase()] = chip.params
             }
         }
-        val extraShelves = newReleasesJob.await() + exploreJob.await()
+        val extraShelves = newReleasesJob.await() + exploreJob.await() + chartsJob.await()
         val allShelves = home?.shelves.orEmpty() + extraShelves
 
         val homeHeroSongs = LinkedHashMap<String, Song>()
         val homeQuickPicks = LinkedHashMap<String, Song>()
+        val listenAgainSongs = LinkedHashMap<String, Song>()
+        val coversAndRemixesSongs = LinkedHashMap<String, Song>()
+        val trendingSongsMap = LinkedHashMap<String, Song>()
+        val albumsForYouMap = LinkedHashMap<String, Album>()
+        val musicVideosMap = LinkedHashMap<String, Song>()
         val playlists = LinkedHashMap<String, Playlist>()
         val albums = LinkedHashMap<String, Album>()
         val artists = LinkedHashMap<String, Artist>()
 
+        localRecentSongs.take(16).forEach { listenAgainSongs.putIfAbsent(it.id, it) }
+
         allShelves.forEach { shelf ->
             val titleLower = shelf.title.lowercase()
-            // Strictly skip video, live, shorts, and podcast shelves.
-            if (shelf.layout == ShelfLayout.VIDEO || isVideoShelfTitle(titleLower)) return@forEach
+            val isVideoShelf = shelf.layout == ShelfLayout.VIDEO || isVideoShelfTitle(titleLower)
+            val isCoversShelf = titleLower.contains("cover") || titleLower.contains("remix")
+            val isTrendingShelf = titleLower.contains("trending") || titleLower.contains("top songs") ||
+                titleLower.contains("top music") || titleLower.contains("chart")
+            val isAlbumsForYouShelf = titleLower.contains("album") || titleLower.contains("new release")
             val isQuickShelf = shelf.layout == ShelfLayout.LIST || titleLower.contains("quick pick")
+
             shelf.items.forEach { item ->
-                if (item.isVideo || hasVideoMarker(item.title) || isVideoSubtitle(item.subtitle)) return@forEach
+                if (isVideoShelf || item.isVideo) {
+                    if (item.videoId != null) {
+                        SaturnMappers.shelfItemToSong(item)?.let { musicVideosMap.putIfAbsent(it.id, it) }
+                    }
+                    return@forEach
+                }
                 when {
                     item.videoId != null -> {
-                        if (!isOfficialAudioShelfItem(item)) return@forEach
-                        val s = BitChordMappers.shelfItemToSong(item)
-                        if (s != null && isOfficialAudioSong(s)) {
-                            if (isQuickShelf) homeQuickPicks.putIfAbsent(s.id, s)
-                            else homeHeroSongs.putIfAbsent(s.id, s)
+                        val s = SaturnMappers.shelfItemToSong(item) ?: return@forEach
+                        when {
+                            isCoversShelf -> coversAndRemixesSongs.putIfAbsent(s.id, s)
+                            isTrendingShelf -> trendingSongsMap.putIfAbsent(s.id, s)
+                            isQuickShelf -> homeQuickPicks.putIfAbsent(s.id, s)
+                        }
+                        if (!isQuickShelf && isOfficialAudioSong(s)) {
+                            homeHeroSongs.putIfAbsent(s.id, s)
                         }
                     }
                     item.browseId?.startsWith("UC") == true -> {
-                        if (isOfficialAudioHost(item.thumbnailUrl)) {
-                            BitChordMappers.shelfItemToArtist(item)?.let { artists.putIfAbsent(it.id, it) }
+                        SaturnMappers.shelfItemToArtist(item)?.let { artists.putIfAbsent(it.id, it) }
+                    }
+                    item.browseId?.startsWith("MPRE") == true || isAlbumsForYouShelf -> {
+                        SaturnMappers.shelfItemToAlbum(item)?.let {
+                            albums.putIfAbsent(it.id, it)
+                            albumsForYouMap.putIfAbsent(it.id, it)
                         }
                     }
-                    item.browseId?.startsWith("MPRE") == true || titleLower.contains("album") || titleLower.contains("release") -> {
-                        if (isOfficialAudioHost(item.thumbnailUrl)) {
-                            BitChordMappers.shelfItemToAlbum(item)?.let { albums.putIfAbsent(it.id, it) }
-                        }
-                    }
-                    item.browseId != null -> {
-                        if (!item.browseId.startsWith("MPSP") && !item.browseId.startsWith("FE") && isOfficialAudioHost(item.thumbnailUrl)) {
-                            BitChordMappers.shelfItemToPlaylist(item)?.let { playlists.putIfAbsent(it.id, it) }
-                        }
+                    item.browseId != null && !item.browseId.startsWith("MPSP") && !item.browseId.startsWith("FE") -> {
+                        SaturnMappers.shelfItemToPlaylist(item)?.let { playlists.putIfAbsent(it.id, it) }
                     }
                 }
             }
         }
 
-        // Fill any empty slots strictly with official audio releases (SearchFilter.SONGS / ALBUMS / etc.).
-        if ((personalizedSongs.isEmpty() && homeHeroSongs.isEmpty() && homeQuickPicks.isEmpty()) ||
-            artists.isEmpty() || (personalAlbums.isEmpty() && albums.isEmpty()) || playlists.isEmpty()
-        ) {
-            val sJob = if (personalizedSongs.isEmpty() && homeHeroSongs.isEmpty() && homeQuickPicks.isEmpty()) {
-                async { YtMusicRepository.search("Top songs", SearchFilter.SONGS).getOrNull().orEmpty() }
-            } else null
-            val aJob = if (artists.isEmpty()) {
-                async { YtMusicRepository.search("Popular artists", SearchFilter.ARTISTS).getOrNull().orEmpty() }
-            } else null
-            val alJob = if (personalAlbums.isEmpty() && albums.isEmpty()) {
-                async { YtMusicRepository.search("New albums", SearchFilter.ALBUMS).getOrNull().orEmpty() }
-            } else null
-            val plJob = if (playlists.isEmpty()) {
-                async { YtMusicRepository.search("Top playlists", SearchFilter.PLAYLISTS).getOrNull().orEmpty() }
-            } else null
+        // Fill any missing shelves with anonymous YouTube Music queries (still 100% YouTube Music!).
+        val topJob = if (homeHeroSongs.isEmpty() && homeQuickPicks.isEmpty()) {
+            async { withTimeoutOrNull(7_000) { YtMusicRepository.searchPage("top songs", SearchFilter.SONGS, anonymous = true).getOrNull()?.rows.orEmpty() }.orEmpty() }
+        } else null
+        val coversJob = if (coversAndRemixesSongs.size < 4) {
+            async { withTimeoutOrNull(7_000) { YtMusicRepository.searchPage("covers and remixes", SearchFilter.SONGS, anonymous = true).getOrNull()?.rows.orEmpty() }.orEmpty() }
+        } else null
+        val trendingJob = if (trendingSongsMap.size < 4) {
+            async { withTimeoutOrNull(7_000) { YtMusicRepository.searchPage("trending music", SearchFilter.SONGS, anonymous = true).getOrNull()?.rows.orEmpty() }.orEmpty() }
+        } else null
+        val videosJob = if (musicVideosMap.size < 4) {
+            async { withTimeoutOrNull(7_000) { YtMusicRepository.searchPage("official music videos", SearchFilter.VIDEOS, anonymous = true).getOrNull()?.rows.orEmpty() }.orEmpty() }
+        } else null
+        val albumsJob = if (albumsForYouMap.size < 4) {
+            async { withTimeoutOrNull(7_000) { YtMusicRepository.searchPage("new albums", SearchFilter.ALBUMS, anonymous = true).getOrNull()?.rows.orEmpty() }.orEmpty() }
+        } else null
+        val artistsJob = if (artists.isEmpty()) {
+            async { withTimeoutOrNull(7_000) { YtMusicRepository.searchPage("popular artists", SearchFilter.ARTISTS, anonymous = true).getOrNull()?.rows.orEmpty() }.orEmpty() }
+        } else null
+        val plJob = if (playlists.isEmpty()) {
+            async { withTimeoutOrNull(7_000) { YtMusicRepository.searchPage("top playlists", SearchFilter.PLAYLISTS, anonymous = true).getOrNull()?.rows.orEmpty() }.orEmpty() }
+        } else null
 
-            sJob?.await()?.forEach { res ->
-                val raw = (res as? SearchResult.Track)?.song ?: (res as? SearchResult.TopTrack)?.song
-                if (raw != null && isOfficialAudioTrack(raw)) {
-                    BitChordMappers.toSaturnSong(raw)
-                        ?.takeIf { isOfficialAudioSong(it) }
-                        ?.let { homeHeroSongs.putIfAbsent(it.id, it) }
-                }
-            }
-            aJob?.await()?.filterIsInstance<SearchResult.Browse>()?.forEach {
-                BitChordMappers.browseItemToArtist(it.item)?.let { a -> artists.putIfAbsent(a.id, a) }
-            }
-            alJob?.await()?.filterIsInstance<SearchResult.Browse>()?.forEach {
-                if (!hasVideoMarker(it.item.title) && isOfficialAudioHost(it.item.thumbnailUrl)) {
-                    BitChordMappers.browseItemToAlbum(it.item)?.let { a -> albums.putIfAbsent(a.id, a) }
-                }
-            }
-            plJob?.await()?.filterIsInstance<SearchResult.Browse>()?.forEach {
-                if (!hasVideoMarker(it.item.title) && isOfficialAudioHost(it.item.thumbnailUrl)) {
-                    BitChordMappers.browseItemToPlaylist(it.item)?.let { p -> playlists.putIfAbsent(p.id, p) }
-                }
+        topJob?.await()?.forEach { res ->
+            val raw = (res as? SearchResult.Track)?.song ?: (res as? SearchResult.TopTrack)?.song
+            raw?.let { SaturnMappers.toSaturnSong(it) }?.let { homeHeroSongs.putIfAbsent(it.id, it) }
+        }
+        coversJob?.await()?.forEach { res ->
+            val raw = (res as? SearchResult.Track)?.song ?: (res as? SearchResult.TopTrack)?.song
+            raw?.let { SaturnMappers.toSaturnSong(it) }?.let { coversAndRemixesSongs.putIfAbsent(it.id, it) }
+        }
+        trendingJob?.await()?.forEach { res ->
+            val raw = (res as? SearchResult.Track)?.song ?: (res as? SearchResult.TopTrack)?.song
+            raw?.let { SaturnMappers.toSaturnSong(it) }?.let { trendingSongsMap.putIfAbsent(it.id, it) }
+        }
+        videosJob?.await()?.forEach { res ->
+            val raw = (res as? SearchResult.Track)?.song ?: (res as? SearchResult.TopTrack)?.song
+            raw?.let { SaturnMappers.toSaturnSong(it) }?.let { musicVideosMap.putIfAbsent(it.id, it) }
+        }
+        albumsJob?.await()?.filterIsInstance<SearchResult.Browse>()?.forEach { res ->
+            SaturnMappers.browseItemToAlbum(res.item)?.let {
+                albumsForYouMap.putIfAbsent(it.id, it)
+                albums.putIfAbsent(it.id, it)
             }
         }
+        artistsJob?.await()?.filterIsInstance<SearchResult.Browse>()?.forEach { res ->
+            SaturnMappers.browseItemToArtist(res.item)?.let { artists.putIfAbsent(it.id, it) }
+        }
+        plJob?.await()?.filterIsInstance<SearchResult.Browse>()?.forEach { res ->
+            SaturnMappers.browseItemToPlaylist(res.item)?.let { playlists.putIfAbsent(it.id, it) }
+        }
 
-        // Score and diversify EVERY shelf using SaturnRecommendationBrain (anti-fatigue,
-        // skip suppression, time-of-day match, search intent, likes/completions, refresh jitter).
-        val allOfficialPool = (personalizedSongs.values + discoverySongs.values + artistOfficialSongs.values + homeHeroSongs.values + homeQuickPicks.values)
-            .filter { isOfficialAudioSong(it) }
-            .distinctBy { it.id }
+        fun <T> rotateAnon(list: List<T>, limit: Int, step: Int): List<T> {
+            if (list.size <= 1 || epoch <= 0) return list.take(limit)
+            val offset = (epoch * step) % list.size
+            return (list.drop(offset) + list.take(offset)).take(limit)
+        }
 
-        val finalHero = brain?.rankForHome(
-            candidates = allOfficialPool,
-            limit = 20,
-            refreshEpoch = epoch,
-            allowRecentFavorites = false,
-            maxPerArtistWindow = 1,
-        ) ?: allOfficialPool.take(20)
+        val heroPool = homeHeroSongs.values.toList().ifEmpty { homeQuickPicks.values.toList() }.ifEmpty { trendingSongsMap.values.toList() }
+        val quickPool = homeQuickPicks.values.toList().ifEmpty { heroPool }
 
-        val heroTopIds = finalHero.take(6).mapTo(HashSet()) { it.id }
-        val quickPool = allOfficialPool.filterNot { it.id in heroTopIds }.ifEmpty { allOfficialPool }
-        val finalQuick = brain?.rankForHome(
-            candidates = quickPool,
-            limit = 25,
-            refreshEpoch = epoch + 1,
-            allowRecentFavorites = false,
-            maxPerArtistWindow = 1,
-        ) ?: quickPool.take(25)
-
-        // Official albums: blend user's favorite artists' albums first, then new releases.
-        val artistRankScores = brain?.rankArtists(
-            (personalAlbums.values + albums.values).map { it.artistName }.distinct()
-        ).orEmpty()
-        val finalAlbums = (personalAlbums.values + albums.values)
-            .distinctBy { it.id }
-            .sortedByDescending { artistRankScores[it.artistName] ?: 0.0 }
-            .take(12)
-
-        val finalArtists = artists.values
-            .distinctBy { it.id }
-            .sortedByDescending { brain?.rankArtists(listOf(it.name))?.get(it.name) ?: 0.0 }
-            .take(12)
-
-        if (finalHero.isEmpty() && finalQuick.isEmpty() && playlists.isEmpty() && finalAlbums.isEmpty() && finalArtists.isEmpty()) {
-            throw MusicException("Couldn't load Home right now. Check your connection and try again.")
+        if (heroPool.isEmpty() && quickPool.isEmpty() && playlists.isEmpty() && albums.isEmpty() && artists.isEmpty()) {
+            throw MusicException("Couldn't load YouTube Music right now. Check your connection and try again.")
         }
 
         HomeFeed(
-            heroSongs = finalHero,
-            quickPicks = finalQuick,
+            heroSongs = rotateAnon(heroPool, limit = 20, step = 4),
+            quickPicks = rotateAnon(quickPool, limit = 25, step = 6),
+            listenAgain = listenAgainSongs.values.take(16),
+            coversAndRemixes = rotateAnon(coversAndRemixesSongs.values.toList(), limit = 16, step = 3),
+            trendingSongs = rotateAnon(trendingSongsMap.values.toList(), limit = 20, step = 4),
+            albumsForYou = albumsForYouMap.values.take(14).ifEmpty { albums.values.take(14) },
+            musicVideos = rotateAnon(musicVideosMap.values.toList(), limit = 16, step = 3),
             playlists = playlists.values.take(12),
-            albums = finalAlbums,
-            artists = finalArtists,
+            albums = albums.values.take(12),
+            artists = artists.values.take(12),
             source = RecommendationSource.SATURN_GUEST,
         )
     }
@@ -1207,7 +1269,12 @@ class BitChordMusicRepository(
         val trimmed = query.trim()
         if (trimmed.isEmpty()) return MetadataSearchResult()
         // Official songs ONLY via YouTube Music's SONGS filter + strict official-audio filtering.
-        val firstPage = YtMusicRepository.searchPage(trimmed, SearchFilter.SONGS).getOrElse {
+        // When signed in, send authenticated search so YouTube Music links activity to the active account.
+        val firstPage = YtMusicRepository.searchPage(
+            trimmed,
+            SearchFilter.SONGS,
+            anonymous = !isSignedInNow(),
+        ).getOrElse {
             throw MusicException("Search failed. Check your connection and try again.", it)
         }
         val collected = LinkedHashMap<String, Song>()
@@ -1234,45 +1301,46 @@ class BitChordMusicRepository(
     override suspend fun searchByFilter(query: String, filterName: String): MetadataSearchResult {
         val trimmed = query.trim()
         if (trimmed.isEmpty()) return MetadataSearchResult()
+        val anonSearch = !isSignedInNow()
         return when (filterName.uppercase()) {
             "SONGS" -> search(trimmed)
             "ALBUMS" -> {
-                val page = YtMusicRepository.searchPage(trimmed, SearchFilter.ALBUMS).getOrElse {
+                val page = YtMusicRepository.searchPage(trimmed, SearchFilter.ALBUMS, anonymous = anonSearch).getOrElse {
                     throw MusicException("Search failed. Check your connection and try again.", it)
                 }
                 MetadataSearchResult(
                     albums = page.rows.filterIsInstance<SearchResult.Browse>()
-                        .mapNotNull { BitChordMappers.browseItemToAlbum(it.item) }
+                        .mapNotNull { SaturnMappers.browseItemToAlbum(it.item) }
                         .distinctBy { it.id },
                 )
             }
             "PLAYLISTS" -> {
-                val page = YtMusicRepository.searchPage(trimmed, SearchFilter.PLAYLISTS).getOrElse {
+                val page = YtMusicRepository.searchPage(trimmed, SearchFilter.PLAYLISTS, anonymous = anonSearch).getOrElse {
                     throw MusicException("Search failed. Check your connection and try again.", it)
                 }
                 MetadataSearchResult(
                     playlists = page.rows.filterIsInstance<SearchResult.Browse>()
-                        .mapNotNull { BitChordMappers.browseItemToPlaylist(it.item) }
+                        .mapNotNull { SaturnMappers.browseItemToPlaylist(it.item) }
                         .distinctBy { it.id },
                 )
             }
             "ARTISTS" -> {
-                val page = YtMusicRepository.searchPage(trimmed, SearchFilter.ARTISTS).getOrElse {
+                val page = YtMusicRepository.searchPage(trimmed, SearchFilter.ARTISTS, anonymous = anonSearch).getOrElse {
                     throw MusicException("Search failed. Check your connection and try again.", it)
                 }
                 MetadataSearchResult(
                     artists = page.rows.filterIsInstance<SearchResult.Browse>()
-                        .mapNotNull { BitChordMappers.browseItemToArtist(it.item) }
+                        .mapNotNull { SaturnMappers.browseItemToArtist(it.item) }
                         .distinctBy { it.id },
                 )
             }
             "VIDEOS" -> {
-                val page = YtMusicRepository.searchPage(trimmed, SearchFilter.VIDEOS).getOrElse {
+                val page = YtMusicRepository.searchPage(trimmed, SearchFilter.VIDEOS, anonymous = anonSearch).getOrElse {
                     throw MusicException("Search failed. Check your connection and try again.", it)
                 }
                 val videos = page.rows.mapNotNull { res ->
                     val raw = (res as? SearchResult.TopTrack)?.song ?: (res as? SearchResult.Track)?.song
-                    raw?.let { BitChordMappers.toSaturnSong(it) }
+                    raw?.let { SaturnMappers.toSaturnSong(it) }
                 }.distinctBy { it.id }
                 rememberSongs(videos)
                 MetadataSearchResult(videos = videos)
@@ -1301,7 +1369,7 @@ class BitChordMusicRepository(
                 is SearchResult.Browse -> null
             } ?: return@mapNotNull null
             if (!isOfficialAudioTrack(raw)) return@mapNotNull null
-            BitChordMappers.toSaturnSong(raw)?.takeIf { isOfficialAudioSong(it) }
+            SaturnMappers.toSaturnSong(raw)?.takeIf { isOfficialAudioSong(it) }
         }.distinctBy { it.id }
 
     override suspend fun suggestions(query: String): List<String> {
@@ -1326,7 +1394,7 @@ class BitChordMusicRepository(
             title = playlist.title,
             subtitle = if (songs.size == 1) "Your playlist · 1 song" else "Your playlist · ${songs.size} songs",
             description = "Saved on this device",
-            artworkRes = BitChordMappers.FALLBACK_ART,
+            artworkRes = SaturnMappers.FALLBACK_ART,
             artworkUrl = playlist.artworkUrl ?: songs.firstOrNull()?.artworkUrl,
             songs = songs,
         )
@@ -1353,7 +1421,7 @@ class BitChordMusicRepository(
             pages++
         }
         val songs = allSongs.mapIndexedNotNull { idx, s ->
-            BitChordMappers.toSaturnSong(s, trackNumber = idx + 1)
+            SaturnMappers.toSaturnSong(s, trackNumber = idx + 1)
         }.distinctBy { it.id }
         if (songs.isEmpty()) throw MusicException("No playable songs were found in this collection.")
 
@@ -1362,7 +1430,7 @@ class BitChordMusicRepository(
         val isAlbum = type == "album"
         val title = if (isAlbum) first.albumTitle.ifBlank { "Album" } else "Playlist"
         val subtitle = if (isAlbum) "Album · ${songs.size} songs" else "Playlist · ${songs.size} songs"
-        val art = first.artworkUrl?.let { BitChordMappers.highResArt(it) }
+        val art = first.artworkUrl?.let { SaturnMappers.highResArt(it) }
 
         saveLibrary(
             type = if (isAlbum) "album" else "playlist",
@@ -1377,7 +1445,7 @@ class BitChordMusicRepository(
             title = title,
             subtitle = subtitle,
             description = first.artistName,
-            artworkRes = BitChordMappers.FALLBACK_ART,
+            artworkRes = SaturnMappers.FALLBACK_ART,
             artworkUrl = art,
             songs = songs,
         )
@@ -1403,7 +1471,7 @@ class BitChordMusicRepository(
             val songs = extractOfficialSongs(rows).ifEmpty {
                 rows.mapNotNull { res ->
                     val raw = (res as? SearchResult.TopTrack)?.song ?: (res as? SearchResult.Track)?.song
-                    raw?.let { BitChordMappers.toSaturnSong(it) }
+                    raw?.let { SaturnMappers.toSaturnSong(it) }
                 }.distinctBy { it.id }
             }
             if (songs.isEmpty()) throw MusicException("Couldn't load this artist right now.")
@@ -1411,7 +1479,7 @@ class BitChordMusicRepository(
             return ArtistDetail(
                 id = id,
                 name = fallbackName.replaceFirstChar { it.uppercase() },
-                bannerUrl = songs.firstOrNull()?.artworkUrl?.let { BitChordMappers.highResArt(it) },
+                bannerUrl = songs.firstOrNull()?.artworkUrl?.let { SaturnMappers.highResArt(it) },
                 topSongs = songs,
             )
         }
@@ -1426,7 +1494,7 @@ class BitChordMusicRepository(
         }
 
         val topSongs = expandedSongs.mapIndexedNotNull { idx, s ->
-            BitChordMappers.toSaturnSong(s, trackNumber = idx + 1)
+            SaturnMappers.toSaturnSong(s, trackNumber = idx + 1)
         }.distinctBy { it.id }
         rememberSongs(topSongs)
 
@@ -1439,17 +1507,17 @@ class BitChordMusicRepository(
                 when {
                     t.contains("single") || t.contains("ep") -> {
                         if (item.browseId != null) {
-                            BitChordMappers.shelfItemToAlbum(item)?.let { singles.putIfAbsent(it.id, it) }
+                            SaturnMappers.shelfItemToAlbum(item)?.let { singles.putIfAbsent(it.id, it) }
                         }
                     }
                     t.contains("album") || item.browseId?.startsWith("MPRE") == true -> {
                         if (item.browseId != null) {
-                            BitChordMappers.shelfItemToAlbum(item)?.let { albums.putIfAbsent(it.id, it) }
+                            SaturnMappers.shelfItemToAlbum(item)?.let { albums.putIfAbsent(it.id, it) }
                         }
                     }
                     t.contains("fan") || t.contains("related") || t.contains("similar") || item.browseId?.startsWith("UC") == true -> {
                         if (item.browseId != null) {
-                            BitChordMappers.shelfItemToArtist(item)?.let { related.putIfAbsent(it.id, it) }
+                            SaturnMappers.shelfItemToArtist(item)?.let { related.putIfAbsent(it.id, it) }
                         }
                     }
                 }
@@ -1458,7 +1526,7 @@ class BitChordMusicRepository(
         val name = page.name?.takeIf { it.isNotBlank() }
             ?: topSongs.firstOrNull()?.artistName
             ?: id.removePrefix("ytart:").removePrefix("ytch:").replaceFirstChar { it.uppercase() }
-        val banner = page.thumbnailUrl?.let { BitChordMappers.highResArt(it) }
+        val banner = page.thumbnailUrl?.let { SaturnMappers.highResArt(it) }
         return ArtistDetail(
             id = if (rawId.startsWith("yt")) rawId else "ytch:$rawId",
             name = name,
@@ -1493,13 +1561,13 @@ class BitChordMusicRepository(
             throw MusicException("Couldn't load this artist right now.", it)
         }
         val songs = page.songs.mapIndexedNotNull { idx, s ->
-            BitChordMappers.toSaturnSong(s, trackNumber = idx + 1)
+            SaturnMappers.toSaturnSong(s, trackNumber = idx + 1)
         }.distinctBy { it.id }
         if (songs.isEmpty()) throw MusicException("No songs were found for this artist right now.")
         rememberSongs(songs)
 
         val artistName = page.name?.takeIf { it.isNotBlank() } ?: songs.first().artistName
-        val art = page.thumbnailUrl?.let { BitChordMappers.highResArt(it) }
+        val art = page.thumbnailUrl?.let { SaturnMappers.highResArt(it) }
         val tagline = page.description?.lineSequence()?.firstOrNull { it.isNotBlank() }?.take(140)
             ?: page.monthlyListenerCount?.takeIf { it.isNotBlank() }
             ?: "Artist on YouTube Music"
@@ -1517,7 +1585,7 @@ class BitChordMusicRepository(
             title = artistName,
             subtitle = "Artist · Top songs",
             description = tagline,
-            artworkRes = BitChordMappers.FALLBACK_ART,
+            artworkRes = SaturnMappers.FALLBACK_ART,
             artworkUrl = art,
             songs = songs,
         )
@@ -1532,7 +1600,7 @@ class BitChordMusicRepository(
         }.orEmpty()
         val officialOnly = items.filter { isOfficialAudioTrack(it) }
         val chosen = officialOnly.ifEmpty { items }
-        val mapped = chosen.mapNotNull { BitChordMappers.toSaturnSong(it) }
+        val mapped = chosen.mapNotNull { SaturnMappers.toSaturnSong(it) }
             .filter { it.id != seed.id && !it.videoId.isNullOrBlank() }
             .distinctBy { it.id }
         rememberSongs(mapped)
@@ -1605,7 +1673,7 @@ class BitChordMusicRepository(
         }
 
         val mapped = result?.let {
-            BitChordMappers.toSaturnLyrics(it.lines, it.source.label)
+            SaturnMappers.toSaturnLyrics(it.lines, it.source.label)
         } ?: song.lyrics?.takeIf { it.isNotBlank() }?.let {
             Lyrics(plain = it, source = "Bundled")
         } ?: return Lyrics(plain = null)
@@ -1672,7 +1740,7 @@ class BitChordMusicRepository(
     override suspend fun songsByIds(ids: List<String>): List<Song> {
         if (ids.isEmpty()) return emptyList()
         val cached = runCatching { cachedDao.getAll() }.getOrDefault(emptyList())
-            .associate { it.id to BitChordMappers.fromCachedEntity(it) }
+            .associate { it.id to SaturnMappers.fromCachedEntity(it) }
         return ids.mapNotNull { id -> cached[id] ?: sampleSongById[id] ?: songCache[id] }
     }
 
@@ -1697,7 +1765,7 @@ class BitChordMusicRepository(
         val valid = songs.filter { it.id.isNotBlank() }.distinctBy { it.id }
         if (valid.isEmpty()) return
         valid.forEach { songCache[it.id] = it }
-        runCatching { cachedDao.upsertAll(valid.map { BitChordMappers.toCachedEntity(it) }) }
+        runCatching { cachedDao.upsertAll(valid.map { SaturnMappers.toCachedEntity(it) }) }
     }
 
     private suspend fun saveLibrary(
@@ -1730,7 +1798,7 @@ class BitChordMusicRepository(
         val byId = HashMap<String, Song>(cached.size + sampleSongById.size)
         sampleSongById.forEach { (id, s) -> byId[id] = s }
         cached.forEach { entity ->
-            val s = BitChordMappers.fromCachedEntity(entity)
+            val s = SaturnMappers.fromCachedEntity(entity)
             songCache[entity.id] = s
             byId[entity.id] = s
         }

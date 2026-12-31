@@ -87,6 +87,7 @@ fun SaturnNavHost(
             HomeScreen(
                 state = state,
                 onSongClick = { song, _ -> playerViewModel.playSongWithRadio(song) },
+                onVideoClick = { video -> playerViewModel.playVideoWithRadio(video) },
                 onStartMix = { song -> playerViewModel.startMix(song) },
                 onToggleLike = viewModel::toggleLike,
                 onSelectMood = viewModel::onSelectMood,
@@ -144,6 +145,10 @@ fun SaturnNavHost(
                 onOpenHistory = { navController.navigate(Routes.HISTORY) },
                 onOpenReplay = { ctx.startActivity(Intent(ctx, ReplayActivity::class.java)) },
                 onRescanLocal = viewModel::onRescanLocal,
+                onSyncAccount = viewModel::onSyncAccount,
+                onRemoveDownload = viewModel::onRemoveDownload,
+                onClearDownloads = viewModel::onClearDownloads,
+                onSetDownloadLimit = viewModel::onSetDownloadLimit,
                 onCreatePlaylist = { title, desc ->
                     navScope.launch {
                         val created = container.userPlaylistStore.createPlaylist(title, initialSong = null, description = desc)

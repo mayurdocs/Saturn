@@ -7,18 +7,24 @@ import androidx.compose.animation.core.CubicBezierEasing
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.shrinkVertically
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.gestures.animateScrollBy
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.interaction.DragInteraction
 import androidx.compose.foundation.interaction.MutableInteractionSource
@@ -44,8 +50,11 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.CheckCircle
+import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Language
 import androidx.compose.material.icons.rounded.Lyrics
+import androidx.compose.material.icons.rounded.Share
 import androidx.compose.material.icons.rounded.Translate
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenu
@@ -87,10 +96,17 @@ import androidx.compose.ui.graphics.drawscope.clipRect
 import androidx.compose.ui.graphics.drawscope.scale
 import androidx.compose.ui.graphics.drawscope.translate
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.lerp
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.platform.LocalLocale
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.Hyphens
+import androidx.compose.ui.text.style.LineBreak
 import androidx.compose.ui.text.style.ResolvedTextDirection
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextDirection
@@ -106,13 +122,12 @@ import com.music.bitchord.data.lyrics.LyricsTranslation
 import com.music.bitchord.data.model.CARD_ART_PX
 import com.music.saturn.components.EmptyState
 import com.music.saturn.components.SaturnArtwork
-import com.music.saturn.components.SaturnBitChordIcons
+import com.music.saturn.components.SaturnPlayerIcons
 import com.music.saturn.domain.model.Song
 import com.music.saturn.player.LyricsUiState
 import com.music.saturn.ui.theme.PoppinsFamily
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
-import java.util.Locale
 import kotlin.math.PI
 import kotlin.math.abs
 import kotlin.math.sin
@@ -136,8 +151,10 @@ private const val PHASE_MOVING = 1
 private const val PHASE_AFTER = 2
 private val LYRIC_EASING = CubicBezierEasing(0.41f, 0f, 0.12f, 0.99f)
 private const val LYRIC_SETTLE_MS = 400
-private val LINE_FALLOFF_ALPHA_PHONE = floatArrayOf(1f, 0.74f, 0.60f, 0.48f, 0.40f, 0.34f)
-private val LINE_FALLOFF_BLUR = arrayOf(0.dp, 1.dp, 1.dp, 1.7.dp, 2.4.dp)
+private val LINE_FALLOFF_ALPHA_PHONE = floatArrayOf(1f, 0.72f, 0.56f, 0.44f, 0.34f, 0.28f)
+private val LINE_FALLOFF_BLUR = arrayOf(0.dp, 0.9.dp, 1.3.dp, 1.8.dp, 2.2.dp)
+private val FOCUS_SCROLL_EASING = CubicBezierEasing(0.22f, 1f, 0.36f, 1f)
+private const val FOCUS_SCROLL_MS = 560
 private const val GAP_DOTS = 3
 private val GAP_DOT_SIZE = 12.dp
 private val GAP_DOT_GAP = 6.dp
@@ -188,8 +205,9 @@ private val TRANSLATION_LANGUAGES = listOf(
  * - Built-in BitChord Lyrics Translation & Romanization (`LyricsTranslation`) with sparkle glyph particles!
  * - Distance-based depth-of-field blur, alpha falloff, and spring scale
  */
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
-fun BitChordLyricsPanel(
+fun SaturnLyricsPanel(
     song: Song,
     lyricsState: LyricsUiState,
     positionMs: Long,
@@ -197,9 +215,16 @@ fun BitChordLyricsPanel(
     accent: Color,
     onSeek: (Long) -> Unit,
     modifier: Modifier = Modifier,
+    livePositionMs: () -> Long = { positionMs },
+    isBuffering: Boolean = false,
+    playbackSpeed: Float = 1f,
+    songDurationMs: Long = song.durationSeconds * 1000L,
+    artworkColor: Color = Color(0xFF1C2438),
 ) {
     val lyrics = lyricsState.lyrics
     val scope = rememberCoroutineScope()
+    val haptic = LocalHapticFeedback.current
+    val locale = LocalLocale.current.platformLocale
 
     val baseLines = remember(lyrics) {
         when {
@@ -215,9 +240,28 @@ fun BitChordLyricsPanel(
         baseLines.any { line -> line.text.any { it.code > 0x024F && it.isLetter() } }
     }
 
+    // ---- Lyric Share Card Selection State ----
+    var shareMode by remember(song.id, baseLines) { mutableStateOf(false) }
+    var selectedIndices by remember(song.id, baseLines) { mutableStateOf<List<Int>>(emptyList()) }
+    var showShareSheet by remember(song.id) { mutableStateOf(false) }
+
+    fun toggleShareLine(index: Int) {
+        val line = baseLines.getOrNull(index) ?: return
+        if (line.isGap || line.text.isBlank()) return
+        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+        selectedIndices = when {
+            index in selectedIndices -> {
+                val updated = selectedIndices - index
+                if (updated.isEmpty()) shareMode = false
+                updated
+            }
+            else -> (selectedIndices + index).sorted()
+        }
+    }
+
     // ---- BitChord Translation & Romanization State ----
-    val defaultLang = remember {
-        Locale.getDefault().language.takeIf { it.isNotBlank() && it != "und" } ?: "en"
+    val defaultLang = remember(locale) {
+        locale.language.takeIf { it.isNotBlank() && it != "und" } ?: "en"
     }
     var targetLang by remember { mutableStateOf(defaultLang) }
     var langMenuOpen by remember { mutableStateOf(false) }
@@ -321,6 +365,8 @@ fun BitChordLyricsPanel(
     }
     val particleState = particleProgress.asState().takeIf { particleTrigger > 0 }
 
+    // Background is drawn edge-to-edge by FullScreenPlayer so there is ZERO seam
+    // at the status bar, drag handle, or bottom navigation bar.
     Box(modifier = modifier.fillMaxSize()) {
         Column(
             modifier = Modifier
@@ -367,10 +413,39 @@ fun BitChordLyricsPanel(
                 val activeLangName = remember(targetLang) {
                     TRANSLATION_LANGUAGES.firstOrNull { it.first == targetLang }?.second ?: "English"
                 }
-                val trInteraction = remember { MutableInteractionSource() }
-                Row(
+                val shareInteraction = remember { MutableInteractionSource() }
+                Box(
                     modifier = Modifier
-                        .height(34.dp)
+                        .size(34.dp)
+                        .clip(CircleShape)
+                        .background(if (shareMode) Color.White else Color.White.copy(alpha = 0.14f))
+                        .clickable(
+                            interactionSource = shareInteraction,
+                            indication = null,
+                            role = Role.Button,
+                        ) {
+                            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                            if (shareMode) {
+                                shareMode = false
+                                selectedIndices = emptyList()
+                            } else {
+                                shareMode = true
+                            }
+                        },
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Icon(
+                        imageVector = if (shareMode) Icons.Rounded.Close else Icons.Rounded.Share,
+                        contentDescription = if (shareMode) "Cancel share" else "Share lyrics",
+                        tint = if (shareMode) Color.Black else Color.White,
+                        modifier = Modifier.size(16.dp),
+                    )
+                }
+                Spacer(Modifier.width(8.dp))
+                val trInteraction = remember { MutableInteractionSource() }
+                Box(
+                    modifier = Modifier
+                        .size(34.dp)
                         .clip(CircleShape)
                         .background(if (isTranslated) Color.White else Color.White.copy(alpha = 0.16f))
                         .clickable(
@@ -385,10 +460,8 @@ fun BitChordLyricsPanel(
                             } else {
                                 requestTranslation(targetLang)
                             }
-                        }
-                        .padding(horizontal = 12.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(5.dp),
+                        },
+                    contentAlignment = Alignment.Center,
                 ) {
                     if (translating) {
                         CircularProgressIndicator(
@@ -399,17 +472,11 @@ fun BitChordLyricsPanel(
                     } else {
                         Icon(
                             imageVector = Icons.Rounded.Translate,
-                            contentDescription = "Translate lyrics",
+                            contentDescription = if (isTranslated) "Translated to $activeLangName" else "Translate lyrics",
                             tint = if (isTranslated) Color.Black else Color.White,
-                            modifier = Modifier.size(15.dp),
+                            modifier = Modifier.size(16.dp),
                         )
                     }
-                    Text(
-                        text = if (isTranslated) activeLangName else "Translate",
-                        fontSize = 12.sp,
-                        fontWeight = FontWeight.SemiBold,
-                        color = if (isTranslated) Color.Black else Color.White,
-                    )
                 }
             }
         }
@@ -424,6 +491,7 @@ fun BitChordLyricsPanel(
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
+                    .horizontalScroll(rememberScrollState())
                     .padding(horizontal = 8.dp, vertical = 6.dp),
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
                 verticalAlignment = Alignment.CenterVertically,
@@ -549,7 +617,7 @@ fun BitChordLyricsPanel(
 
         when {
             lyricsState.isLoading -> {
-                BitChordLyricsSkeleton(
+                SaturnLyricsSkeleton(
                     modifier = Modifier
                         .weight(1f)
                         .fillMaxWidth()
@@ -572,18 +640,39 @@ fun BitChordLyricsPanel(
             }
             hasTiming -> {
                 val sourceLabel = remember(lyrics, baseLines) {
-                    val hasWord = baseLines.any { it.isWordSynced }
-                    if (hasWord) "Letter-synced · ${lyrics.source}" else "Synced · ${lyrics.source}"
+                    val sung = baseLines.filterNot { it.isGap || it.text.isBlank() }
+                    val hasSyllable = sung.isNotEmpty() &&
+                        sung.count { line -> line.words.any { it.syllables.size >= 2 } } * 100 / sung.size >= 35
+                    val hasWord = sung.any { it.isWordSynced }
+                    when {
+                        hasSyllable -> "Syllable-synced · ${lyrics.source}"
+                        hasWord -> "Word-synced · ${lyrics.source}"
+                        else -> "Synced · ${lyrics.source}"
+                    }
                 }
-                BitChordSyncedList(
+                SaturnSyncedList(
                     lines = baseLines,
                     subLines = activeSubLines,
                     particleProgress = particleState,
                     trackKey = song.id,
                     positionMs = positionMs,
-                    isPlaying = isPlaying,
+                    livePositionMs = livePositionMs,
+                    isPlaying = isPlaying && !isBuffering,
+                    playbackSpeed = playbackSpeed,
                     accent = accent,
                     sourceLabel = sourceLabel,
+                    shareMode = shareMode,
+                    selectedIndices = selectedIndices,
+                    onToggleSelectLine = ::toggleShareLine,
+                    onLongPressLine = { index ->
+                        if (!shareMode) {
+                            haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                            shareMode = true
+                            selectedIndices = listOf(index)
+                        } else {
+                            toggleShareLine(index)
+                        }
+                    },
                     onSeek = onSeek,
                     modifier = Modifier.weight(1f),
                 )
@@ -597,9 +686,35 @@ fun BitChordLyricsPanel(
                     verticalArrangement = Arrangement.spacedBy(14.dp),
                 ) {
                     baseLines.forEachIndexed { idx, line ->
+                        val isSelected = idx in selectedIndices
                         val sub = activeSubLines?.getOrNull(idx)?.text
                             ?.takeIf { it.isNotBlank() && !it.equals(line.text, true) }
-                        Column {
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(14.dp))
+                                .then(
+                                    if (isSelected) Modifier
+                                        .background(Color.White.copy(alpha = 0.14f))
+                                        .border(1.dp, Color.White.copy(alpha = 0.45f), RoundedCornerShape(14.dp))
+                                        .padding(horizontal = 12.dp, vertical = 8.dp)
+                                    else Modifier.padding(horizontal = 4.dp, vertical = 2.dp),
+                                )
+                                .combinedClickable(
+                                    onClick = { if (shareMode) toggleShareLine(idx) },
+                                    onLongClick = {
+                                        if (line.text.isNotBlank()) {
+                                            haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                                            if (!shareMode) {
+                                                shareMode = true
+                                                selectedIndices = listOf(idx)
+                                            } else {
+                                                toggleShareLine(idx)
+                                            }
+                                        }
+                                    },
+                                ),
+                        ) {
                             Text(
                                 text = line.text,
                                 fontSize = 23.sp,
@@ -621,7 +736,7 @@ fun BitChordLyricsPanel(
                     }
                 }
                 Text(
-                    text = "Lyrics · ${lyrics.source}",
+                    text = "Lyrics · ${lyrics.source} · Long-press lines to share",
                     fontSize = 11.5.sp,
                     color = Color.White.copy(alpha = 0.55f),
                     modifier = Modifier.padding(horizontal = 8.dp, vertical = 14.dp),
@@ -629,6 +744,82 @@ fun BitChordLyricsPanel(
             }
         }
         }
+
+        // Floating Apple Music-style Lyric Share Action Bar
+        AnimatedVisibility(
+            visible = shareMode,
+            enter = fadeIn(tween(220)) + expandVertically(tween(260, easing = FOCUS_SCROLL_EASING)),
+            exit = fadeOut(tween(160)) + shrinkVertically(tween(200)),
+            modifier = Modifier
+                .align(Alignment.BottomCenter)
+                .padding(horizontal = 24.dp, vertical = 16.dp),
+        ) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(54.dp)
+                    .clip(CircleShape)
+                    .background(Color(0xE6141418))
+                    .border(0.75.dp, Color.White.copy(alpha = 0.20f), CircleShape)
+                    .padding(start = 18.dp, end = 8.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween,
+            ) {
+                Text(
+                    text = when {
+                        selectedIndices.isEmpty() -> "Tap lines to select"
+                        selectedIndices.size == 1 -> "1 line selected"
+                        else -> "${selectedIndices.size} lines selected"
+                    },
+                    fontFamily = PoppinsFamily,
+                    fontSize = 13.5.sp,
+                    fontWeight = FontWeight.Medium,
+                    color = Color.White.copy(alpha = 0.90f),
+                )
+                Row(
+                    modifier = Modifier
+                        .height(40.dp)
+                        .clip(CircleShape)
+                        .background(
+                            if (selectedIndices.isNotEmpty()) Color.White else Color.White.copy(alpha = 0.16f),
+                        )
+                        .clickable(enabled = selectedIndices.isNotEmpty(), role = Role.Button) {
+                            showShareSheet = true
+                        }
+                        .padding(horizontal = 16.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.Share,
+                        contentDescription = null,
+                        tint = if (selectedIndices.isNotEmpty()) Color.Black else Color.White.copy(alpha = 0.55f),
+                        modifier = Modifier.size(16.dp),
+                    )
+                    Text(
+                        text = "Share Card",
+                        fontFamily = PoppinsFamily,
+                        fontSize = 13.sp,
+                        fontWeight = FontWeight.Bold,
+                        color = if (selectedIndices.isNotEmpty()) Color.Black else Color.White.copy(alpha = 0.55f),
+                    )
+                }
+            }
+        }
+    }
+
+    if (showShareSheet && selectedIndices.isNotEmpty()) {
+        val shareLines = remember(selectedIndices, baseLines) {
+            selectedIndices.sorted().mapNotNull { idx -> baseLines.getOrNull(idx)?.text?.takeIf { it.isNotBlank() } }
+        }
+        LyricShareSheet(
+            song = song,
+            lines = shareLines,
+            allLines = baseLines,
+            selectedIndices = selectedIndices,
+            songDurationMs = songDurationMs,
+            onDismiss = { showShareSheet = false },
+        )
     }
 }
 
@@ -678,26 +869,43 @@ private fun LyricsControlChip(
     }
 }
 
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
-private fun BitChordSyncedList(
+private fun SaturnSyncedList(
     lines: List<LyricLine>,
     subLines: List<LyricLine>?,
     particleProgress: State<Float>?,
     trackKey: String,
     positionMs: Long,
+    livePositionMs: () -> Long,
     isPlaying: Boolean,
+    playbackSpeed: Float,
     accent: Color,
     sourceLabel: String,
+    shareMode: Boolean,
+    selectedIndices: List<Int>,
+    onToggleSelectLine: (Int) -> Unit,
+    onLongPressLine: (Int) -> Unit,
     onSeek: (Long) -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    val clock = rememberSmoothLyricClock(trackKey = trackKey, positionMs = positionMs, isPlaying = isPlaying)
+    val clock = rememberSmoothLyricClock(
+        trackKey = trackKey,
+        positionMs = positionMs,
+        livePositionMs = livePositionMs,
+        isPlaying = isPlaying,
+        playbackSpeed = playbackSpeed,
+    )
     val listState = rememberLazyListState()
-    val scope = rememberCoroutineScope()
+    val density = LocalDensity.current
     val hasDuet = remember(lines) { lines.any { it.alignment == LyricAlignment.End } }
 
     var browsing by remember(trackKey) { mutableStateOf(false) }
     var lastUserScrollMs by remember(trackKey) { mutableLongStateOf(0L) }
+
+    // Freeze expensive blur re-rasterization while user is actively scrolling/flinging.
+    val scrolling by remember { derivedStateOf { listState.isScrollInProgress } }
+    val luminousAccent = remember(accent) { lerp(accent, Color.White, 0.34f) }
 
     LaunchedEffect(listState) {
         listState.interactionSource.interactions.collect { interaction ->
@@ -709,8 +917,8 @@ private fun BitChordSyncedList(
             }
         }
     }
-    LaunchedEffect(browsing, lastUserScrollMs) {
-        if (!browsing) return@LaunchedEffect
+    LaunchedEffect(browsing, lastUserScrollMs, shareMode) {
+        if (!browsing || shareMode) return@LaunchedEffect
         delay(2_800L)
         if (System.currentTimeMillis() - lastUserScrollMs >= 2_700L) {
             browsing = false
@@ -723,19 +931,26 @@ private fun BitChordSyncedList(
         }
     }
 
-    LaunchedEffect(activeIndex, browsing) {
-        if (browsing || activeIndex < 0) return@LaunchedEffect
-        val target = (activeIndex - 1).coerceAtLeast(0)
+    // Single unified fluid scroller (Metrolist + Apple Music focal sweet spot at ~26% height).
+    // Uses exact pixel animateScrollBy when visible (zero offset=0 jump bug!) and never double-fires on tap.
+    LaunchedEffect(activeIndex, browsing, shareMode) {
+        if (browsing || shareMode || activeIndex < 0) return@LaunchedEffect
         runCatching {
             val info = listState.layoutInfo
-            val targetItem = info.visibleItemsInfo.firstOrNull { it.index == activeIndex }
-            if (targetItem != null) {
-                val desiredOffset = (info.viewportSize.height * 0.24f).toInt()
-                if (abs(targetItem.offset - desiredOffset) > 8) {
-                    listState.animateScrollToItem(index = target, scrollOffset = 0)
+            val viewportH = info.viewportSize.height
+            if (viewportH <= 0) return@LaunchedEffect
+            val focalY = (viewportH * 0.26f).toInt()
+            val visibleItem = info.visibleItemsInfo.firstOrNull { it.index == activeIndex }
+            if (visibleItem != null) {
+                val delta = (visibleItem.offset - focalY).toFloat()
+                if (abs(delta) > 6f) {
+                    listState.animateScrollBy(
+                        value = delta,
+                        animationSpec = tween(durationMillis = FOCUS_SCROLL_MS, easing = FOCUS_SCROLL_EASING),
+                    )
                 }
             } else {
-                listState.animateScrollToItem(target)
+                listState.animateScrollToItem(index = activeIndex, scrollOffset = -focalY)
             }
         }
     }
@@ -747,6 +962,8 @@ private fun BitChordSyncedList(
             lineHeight = 37.sp,
             fontWeight = FontWeight.ExtraBold,
             letterSpacing = (-0.5).sp,
+            hyphens = Hyphens.None,
+            lineBreak = LineBreak.Paragraph,
         )
     }
     val subStyle = remember {
@@ -756,6 +973,8 @@ private fun BitChordSyncedList(
             lineHeight = 23.sp,
             fontWeight = FontWeight.Medium,
             letterSpacing = (-0.2).sp,
+            hyphens = Hyphens.None,
+            lineBreak = LineBreak.Paragraph,
         )
     }
     val backingStyle = remember {
@@ -765,6 +984,8 @@ private fun BitChordSyncedList(
             lineHeight = 27.sp,
             fontWeight = FontWeight.SemiBold,
             letterSpacing = (-0.3).sp,
+            hyphens = Hyphens.None,
+            lineBreak = LineBreak.Paragraph,
         )
     }
 
@@ -797,8 +1018,8 @@ private fun BitChordSyncedList(
                 val isActive = index == activeIndex
                 val sung = activeIndex >= 0 && index < activeIndex
                 val distance = if (activeIndex >= 0) abs(index - activeIndex) else index.coerceAtMost(5)
-                val nextLineMs = lines.getOrNull(index + 1)?.timeMs ?: (line.timeMs + 4_500L)
-                val estimatedEndMs = if (line.hasKnownEnd) line.endMs else minOf(nextLineMs, line.timeMs + 4_500L).coerceAtLeast(line.timeMs + 600L)
+                val nextLineMs = lines.getOrNull(index + 1)?.timeMs
+                val estimatedEndMs = estimateLineEndMs(line, nextLineMs)
 
                 if (line.isGap) {
                     AnimatedVisibility(
@@ -809,37 +1030,61 @@ private fun BitChordSyncedList(
                         InterludeDots(
                             clock = clock,
                             startMs = line.timeMs,
-                            endMs = nextLineMs,
+                            endMs = nextLineMs ?: (line.timeMs + 4_500L),
                             accent = accent,
                             modifier = Modifier.padding(horizontal = 8.dp, vertical = 14.dp),
                         )
                     }
                 } else {
+                    val isSelected = index in selectedIndices
                     val targetAlpha = when {
+                        shareMode -> if (isSelected) 1f else 0.56f
                         isActive -> 1f
                         browsing -> BROWSING_ALPHA
                         else -> LINE_FALLOFF_ALPHA_PHONE[distance.coerceAtMost(LINE_FALLOFF_ALPHA_PHONE.lastIndex)]
                     }
+                    // Static quantized depth-of-field blur only on settled non-active lines —
+                    // never thrashing RenderNode blur radii every animation/scroll frame!
                     val targetBlur = when {
-                        isActive || browsing -> 0.dp
+                        isActive || browsing || scrolling || shareMode -> 0.dp
                         else -> LINE_FALLOFF_BLUR[distance.coerceAtMost(LINE_FALLOFF_BLUR.lastIndex)]
                     }
                     val interaction = remember { MutableInteractionSource() }
                     val pressed by interaction.collectIsPressedAsState()
                     val targetScale = when {
                         pressed -> PRESSED_SCALE
-                        isActive -> 1f
-                        else -> INACTIVE_SCALE
+                        isActive || isSelected -> 1f
+                        else -> 0.965f
                     }
-                    val alpha by animateFloatAsState(targetAlpha, tween(LYRIC_SETTLE_MS, easing = LYRIC_EASING), label = "bcA")
-                    val blurDp by animateDpAsState(targetBlur, tween(LYRIC_SETTLE_MS, easing = LYRIC_EASING), label = "bcB")
-                    val scale by animateFloatAsState(targetScale, tween(LYRIC_SETTLE_MS, easing = LYRIC_EASING), label = "bcS")
+                    val targetLiftPx = with(density) {
+                        when {
+                            isActive || shareMode -> 0.dp.toPx()
+                            sung -> (-3).dp.toPx()
+                            else -> 5.dp.toPx()
+                        }
+                    }
+                    val alpha by animateFloatAsState(
+                        targetValue = targetAlpha,
+                        animationSpec = tween(durationMillis = 360, easing = LYRIC_EASING),
+                        label = "bcA",
+                    )
+                    val scale by animateFloatAsState(
+                        targetValue = targetScale,
+                        animationSpec = spring(dampingRatio = 0.84f, stiffness = Spring.StiffnessMediumLow),
+                        label = "bcS",
+                    )
+                    val waveY by animateFloatAsState(
+                        targetValue = targetLiftPx,
+                        animationSpec = spring(dampingRatio = 0.86f, stiffness = 340f),
+                        label = "bcY",
+                    )
 
                     val alignEnd = hasDuet && line.alignment == LyricAlignment.End
                     val laneStart = if (hasDuet && alignEnd) DUET_LANE else 0.dp
                     val laneEnd = if (hasDuet && !alignEnd) DUET_LANE else 0.dp
 
                     val subText = subLines?.getOrNull(index)?.text
+                        ?.let(::cleanRomanizedQuotes)
                         ?.takeIf { it.isNotBlank() && !it.equals(line.text.trim(), ignoreCase = true) }
 
                     Column(
@@ -851,17 +1096,32 @@ private fun BitChordSyncedList(
                                 this.alpha = alpha
                                 scaleX = scale
                                 scaleY = scale
+                                translationY = waveY
                                 transformOrigin = TransformOrigin(if (alignEnd) 1f else 0f, 0.5f)
                             }
-                            .then(if (blurDp > 0.1.dp) Modifier.blur(blurDp, BlurredEdgeTreatment.Unbounded) else Modifier)
-                            .clip(RoundedCornerShape(12.dp))
-                            .clickable(interactionSource = interaction, indication = null) {
-                                browsing = false
-                                onSeek(line.timeMs)
-                                scope.launch {
-                                    runCatching { listState.animateScrollToItem((index - 1).coerceAtLeast(0)) }
-                                }
-                            },
+                            .then(if (targetBlur > 0.1.dp) Modifier.blur(targetBlur, BlurredEdgeTreatment.Unbounded) else Modifier)
+                            .then(
+                                if (isSelected) Modifier
+                                    .clip(RoundedCornerShape(16.dp))
+                                    .background(Color.White.copy(alpha = 0.13f))
+                                    .border(1.dp, luminousAccent.copy(alpha = 0.72f), RoundedCornerShape(16.dp))
+                                    .padding(horizontal = 8.dp, vertical = 4.dp)
+                                else Modifier,
+                            )
+                            .combinedClickable(
+                                interactionSource = interaction,
+                                indication = null,
+                                onClick = {
+                                    if (shareMode) {
+                                        onToggleSelectLine(index)
+                                    } else {
+                                        browsing = false
+                                        clock.longValue = line.timeMs
+                                        onSeek(line.timeMs)
+                                    }
+                                },
+                                onLongClick = { onLongPressLine(index) },
+                            ),
                     ) {
                         val voiceSt = remember(line.text, alignEnd, hasDuet) {
                             leadStyle.copy(
@@ -874,18 +1134,18 @@ private fun BitChordSyncedList(
                             estimatedEndMs = estimatedEndMs,
                             clock = clock,
                             style = voiceSt,
-                            sung = sung,
-                            glowAlpha = if (isActive) GLOW_ALPHA else 0f,
+                            sung = sung || isSelected,
+                            glowAlpha = if (isActive && !shareMode) GLOW_ALPHA else 0f,
                             glowRoom = GLOW_ROOM,
-                            feather = isActive,
-                            rise = line.isWordSynced,
+                            feather = isActive && !shareMode,
+                            rise = line.isWordSynced && !shareMode,
                             alignEnd = alignEnd,
                             laneLocked = hasDuet,
                             particleProgress = particleProgress,
                             color = Color.White,
                         )
 
-                        // Translation / Romanization line hung cleanly underneath the original vocal!
+                        // Translation / Romanization line synced 1:1 with the lead vocal sweep!
                         AnimatedVisibility(
                             visible = subText != null,
                             enter = expandVertically(tween(420, easing = LYRIC_EASING)) + fadeIn(tween(300)),
@@ -898,15 +1158,34 @@ private fun BitChordSyncedList(
                                         textDirection = if (isRtl(subText)) TextDirection.Rtl else TextDirection.Ltr,
                                     )
                                 }
-                                var subLayout by remember(subText) { mutableStateOf<TextLayoutResult?>(null) }
-                                Text(
-                                    text = subText,
+                                val subEndMs = if (line.isWordSynced) {
+                                    line.endMs.coerceAtLeast(line.timeMs + 400L)
+                                } else {
+                                    estimatedEndMs
+                                }
+                                val syncedSubLine = remember(subText, line, subEndMs) {
+                                    LyricLine(
+                                        timeMs = line.timeMs,
+                                        text = subText,
+                                        sungUntilMs = subEndMs,
+                                        timingSource = line,
+                                    )
+                                }
+                                SweptLyricLine(
+                                    line = syncedSubLine,
+                                    estimatedEndMs = subEndMs,
+                                    clock = clock,
                                     style = subSt,
-                                    color = if (isActive) Color.White.copy(alpha = 0.88f) else Color.White.copy(alpha = 0.62f),
-                                    onTextLayout = { subLayout = it },
-                                    modifier = Modifier
-                                        .lyricParticles(subLayout, particleProgress, GLOW_ROOM)
-                                        .padding(start = GLOW_ROOM, end = GLOW_ROOM, bottom = 4.dp),
+                                    sung = sung || isSelected,
+                                    glowAlpha = 0f,
+                                    glowRoom = 4.dp,
+                                    feather = isActive && !shareMode,
+                                    rise = false,
+                                    alignEnd = alignEnd,
+                                    laneLocked = hasDuet,
+                                    particleProgress = null,
+                                    color = Color.White.copy(alpha = 0.90f),
+                                    modifier = Modifier.padding(start = 4.dp, end = 4.dp, bottom = 2.dp),
                                 )
                             }
                         }
@@ -953,7 +1232,7 @@ private fun BitChordSyncedList(
             }
         }
         Text(
-            text = "$sourceLabel · Tap any line to seek",
+            text = if (shareMode) "Tap lines to include in your card" else "$sourceLabel · Tap to seek · Hold to share",
             fontSize = 11.5.sp,
             color = Color.White.copy(alpha = 0.52f),
             modifier = Modifier.padding(horizontal = 8.dp, vertical = 12.dp),
@@ -961,43 +1240,72 @@ private fun BitChordSyncedList(
     }
 }
 
-/** Smooth 60fps interpolated playhead clock steered by ExoPlayer readings. */
+/**
+ * Silky 60/120fps display-synced lyric playhead clock:
+ * - Samples ExoPlayer directly via [livePositionMs] (only while lyrics are visible)
+ * - Uses monotonic `withFrameNanos` timestamps exclusively (zero System.nanoTime jitter)
+ * - Scales smoothly by [playbackSpeed] and freezes immediately when paused/buffering
+ * - Snaps immediately on seek instead of slowly drifting
+ */
 @Composable
 private fun rememberSmoothLyricClock(
     trackKey: Any,
     positionMs: Long,
+    livePositionMs: () -> Long,
     isPlaying: Boolean,
+    playbackSpeed: Float,
 ): MutableLongState {
-    val clock = remember(trackKey) { mutableLongStateOf(positionMs) }
+    val clock = remember(trackKey) { mutableLongStateOf(livePositionMs().coerceAtLeast(positionMs)) }
     val latestReportMs by rememberUpdatedState(positionMs)
-    val latestPlaying by rememberUpdatedState(isPlaying)
+    val latestLive by rememberUpdatedState(livePositionMs)
+    val latestSpeed by rememberUpdatedState(playbackSpeed.coerceIn(0.25f, 3f))
 
-    LaunchedEffect(trackKey, positionMs) {
-        if (!latestPlaying || abs(positionMs - clock.longValue) > 1_200L) {
-            clock.longValue = positionMs
+    LaunchedEffect(trackKey, positionMs, isPlaying) {
+        val current = latestLive().coerceAtLeast(0L)
+        if (!isPlaying || abs(current - clock.longValue) > 650L) {
+            clock.longValue = current
         }
     }
 
     LaunchedEffect(trackKey, isPlaying) {
         if (!isPlaying) return@LaunchedEffect
-        var anchorNanos = System.nanoTime()
-        var anchorMs = clock.longValue.toDouble()
-        var lastSeenReport = latestReportMs
+        var anchorNanos = 0L
+        var anchorMs = latestLive().coerceAtLeast(0L).toDouble()
+        var lastSampleNanos = 0L
+        clock.longValue = anchorMs.toLong()
         while (true) {
             withFrameNanos { frameNanos ->
-                val report = latestReportMs
-                if (report != lastSeenReport) {
-                    val delta = report - anchorMs - (frameNanos - anchorNanos) / 1_000_000.0
-                    if (abs(delta) > 1_200.0) {
-                        anchorMs = report.toDouble()
-                        anchorNanos = frameNanos
-                    } else {
-                        anchorMs += delta * 0.35
-                    }
-                    lastSeenReport = report
+                if (anchorNanos == 0L) {
+                    anchorNanos = frameNanos
+                    lastSampleNanos = frameNanos
+                    anchorMs = latestLive().coerceAtLeast(0L).toDouble()
                 }
-                val elapsedMs = ((frameNanos - anchorNanos) / 1_000_000.0).coerceAtLeast(0.0)
-                clock.longValue = (anchorMs + elapsedMs).toLong().coerceAtLeast(0L)
+                val speed = latestSpeed.toDouble()
+                // Resync directly against ExoPlayer every ~120ms without touching StateFlow.
+                if (frameNanos - lastSampleNanos >= 120_000_000L) {
+                    lastSampleNanos = frameNanos
+                    val playerMs = latestLive().coerceAtLeast(0L).toDouble()
+                    val predicted = anchorMs + ((frameNanos - anchorNanos) / 1_000_000.0) * speed
+                    val delta = playerMs - predicted
+                    if (abs(delta) > 450.0) {
+                        anchorMs = playerMs
+                        anchorNanos = frameNanos
+                    } else if (abs(delta) > 12.0) {
+                        // Gentle PLL phase-lock so sweep velocity never stutters.
+                        anchorMs = predicted + delta * 0.30
+                        anchorNanos = frameNanos
+                    }
+                }
+                val report = latestReportMs.toDouble()
+                val elapsedMs = ((frameNanos - anchorNanos) / 1_000_000.0).coerceAtLeast(0.0) * speed
+                val nowMs = anchorMs + elapsedMs
+                if (abs(report - nowMs) > 1_600.0) {
+                    anchorMs = report
+                    anchorNanos = frameNanos
+                    clock.longValue = report.toLong().coerceAtLeast(0L)
+                } else {
+                    clock.longValue = nowMs.toLong().coerceAtLeast(0L)
+                }
             }
         }
     }
@@ -1034,12 +1342,15 @@ private fun SweptLyricLine(
         animationSpec = tween(220),
         label = "bcTail",
     )
-    val endBound = if (line.isWordSynced) line.animatesUntilMs else estimatedEndMs
-    val phase = remember(line, endBound, clock) {
+    val timingOrigin = line.timingSource ?: line
+    val sourceIsWordSynced = line.isWordSynced || line.timingSource?.isWordSynced == true
+    val validWordTiming = sourceIsWordSynced && (timingOrigin.endMs - timingOrigin.timeMs) >= 350L
+    val endBound = if (validWordTiming) timingOrigin.animatesUntilMs else estimatedEndMs
+    val phase = remember(line, timingOrigin, endBound, clock) {
         derivedStateOf(structuralEqualityPolicy()) {
             val now = clock.longValue
             when {
-                now < line.animatesFromMs -> PHASE_BEFORE
+                now < timingOrigin.animatesFromMs -> PHASE_BEFORE
                 now > endBound -> PHASE_AFTER
                 else -> PHASE_MOVING
             }
@@ -1048,14 +1359,39 @@ private fun SweptLyricLine(
     val drawnAt: () -> Long = {
         when (phase.value) {
             PHASE_MOVING -> clock.longValue
-            PHASE_BEFORE -> line.animatesFromMs - 1
+            PHASE_BEFORE -> timingOrigin.animatesFromMs - 1
             else -> endBound + 1
         }
     }
 
     val roomMod = if (glowRoom > 0.dp) Modifier.padding(glowRoom) else Modifier
+    val right = alignsRight(line.text, alignEnd, laneLocked)
+    val joiningScript = remember(line.text) { hasIndicOrJoiningScript(line.text) }
+    // Keep exact line.text for main lines so word/syllable indices stay 100% locked to provider spans!
+    val displayText = line.text
+    // Give stacked Indic conjuncts & matras (Devanagari, Malayalam, Gurmukhi, Tamil, Arabic)
+    // ZERO letterSpacing (Android Minikin/HarfBuzz breaks Hindi shirorekha top bars into "tukde"
+    // whenever letterSpacing != 0.sp!), native Bold weight, and clean vertical row breathing room.
+    val effectiveStyle = remember(style, joiningScript) {
+        if (joiningScript) {
+            val bump = if (style.fontSize.value >= 26f) 9f else 5f
+            style.copy(
+                letterSpacing = 0.sp,
+                fontWeight = if (style.fontWeight == FontWeight.ExtraBold) FontWeight.Bold else style.fontWeight,
+                lineHeight = (style.lineHeight.value + bump).sp,
+                hyphens = Hyphens.None,
+                lineBreak = LineBreak.Paragraph,
+            )
+        } else {
+            style.copy(
+                hyphens = Hyphens.None,
+                lineBreak = LineBreak.Paragraph,
+            )
+        }
+    }
+    val canRise = rise && line.words.isNotEmpty() && !joiningScript
     val riseMod: (Modifier) -> Modifier = { inner ->
-        if (!rise || line.words.isEmpty()) inner
+        if (!canRise) inner
         else Modifier
             .drawWithContent {
                 val measured = layout
@@ -1066,41 +1402,51 @@ private fun SweptLyricLine(
     }
     val sweepMod = Modifier.drawWithContent {
         val pos = drawnAt()
-        val endMs = if (line.isWordSynced) line.endMs else estimatedEndMs
+        val endMs = if (validWordTiming) timingOrigin.endMs else estimatedEndMs
         when {
-            pos >= endMs -> drawContent()
-            pos <= line.timeMs -> Unit
+            sung || pos >= endMs -> drawContent()
+            pos <= timingOrigin.timeMs -> Unit
             else -> layout?.let { measured ->
-                val revealed = if (line.isWordSynced) {
-                    line.revealedChars(pos)
+                val textLen = measured.layoutInput.text.length.coerceAtLeast(1)
+                val revealed = if (validWordTiming) {
+                    line.revealedChars(pos).coerceIn(0f, textLen.toFloat())
                 } else {
-                    // Smooth letter-by-letter linear sweep across the line's duration!
-                    val span = (estimatedEndMs - line.timeMs).coerceAtLeast(400L).toFloat()
-                    val fraction = ((pos - line.timeMs) / span).coerceIn(0f, 1f)
-                    fraction * line.text.length
+                    val span = (estimatedEndMs - timingOrigin.timeMs).coerceAtLeast(400L).toFloat()
+                    (((pos - timingOrigin.timeMs) / span).coerceIn(0f, 1f)) * textLen
                 }
-                sweepTo(measured, revealed, line.sweepSpans, feather)
+                sweepTo(
+                    layout = measured,
+                    revealedChars = revealed,
+                    spans = line.sweepSpans,
+                    wordSpans = line.wordSpans,
+                    useWordMapping = validWordTiming && line.isWordSynced,
+                    safeWordBoundsOnly = joiningScript,
+                    feather = feather,
+                    verticalPadPx = glowRoom.toPx().coerceAtLeast(12f),
+                )
             }
         }
     }
-    val right = alignsRight(line.text, alignEnd, laneLocked)
+
+    // Exact original BitChord 3-layer Apple Music renderer:
+    // - Layer 1: base dim Text (alpha = dimAlpha)
+    // - Layer 2: held-word letter-by-letter blurred bloom halo (Latin) / clean subtle swept bloom (line-synced & Indic)
+    // - Layer 3: pure-alpha BlendMode.DstIn 34dp silky feathered sweep across real Text!
     Box(
         modifier = modifier.lyricParticles(layout, particleProgress, glowRoom),
         contentAlignment = if (right) AbsoluteAlignment.TopRight else AbsoluteAlignment.TopLeft,
     ) {
-        // 1) Base dim layer (unsung portion)
         Text(
-            text = line.text,
-            style = style,
+            text = displayText,
+            style = effectiveStyle,
             color = color.copy(alpha = dimAlpha),
             onTextLayout = { layout = it },
             modifier = riseMod(roomMod),
         )
-        // 2) Held-word letter-by-letter blurred bloom halo (BitChord's signature glow!)
-        if (glowAlpha > 0.01f && line.isWordSynced) {
+        if (glowAlpha > 0.01f && canRise) {
             Text(
-                text = line.text,
-                style = style,
+                text = displayText,
+                style = effectiveStyle,
                 color = color,
                 modifier = Modifier
                     .graphicsLayer { alpha = glowAlpha }
@@ -1113,10 +1459,9 @@ private fun SweptLyricLine(
                     },
             )
         }
-        // 3) Bright swept layer revealed smoothly letter-by-letter with 34dp feathered edge
         Text(
-            text = line.text,
-            style = style,
+            text = displayText,
+            style = effectiveStyle,
             color = color,
             modifier = riseMod(
                 Modifier
@@ -1180,7 +1525,7 @@ private fun InterludeDots(
 }
 
 @Composable
-private fun BitChordLyricsSkeleton(modifier: Modifier = Modifier) {
+private fun SaturnLyricsSkeleton(modifier: Modifier = Modifier) {
     val sweep = rememberInfiniteTransition(label = "bcSkeleton").animateFloat(
         initialValue = 0f,
         targetValue = 1f,
@@ -1384,6 +1729,56 @@ private fun ContentDrawScope.sliceRisen(from: Float, top: Float, to: Float, bott
     }
 }
 
+/**
+ * Grapheme-safe monotonic word-boundary X mapper for Indic & joining scripts
+ * (Hindi, Punjabi, Malayalam, Tamil, Telugu, Bengali, Arabic):
+ * - Always measures X at complete word boundaries (never inside a matra or conjunct!)
+ * - Smoothly interpolates linearly within the word so pre-base vowel signs never jump backwards!
+ */
+private fun safeWordHorizontalAt(
+    layout: TextLayoutResult,
+    chars: Float,
+    visualLine: Int,
+    lineStart: Int,
+    lineEndVis: Int,
+    lineLeft: Float,
+    lineRight: Float,
+    rtl: Boolean,
+    wordSpans: List<IntRange>,
+): Float? {
+    if (wordSpans.isEmpty()) return null
+    val idx = wordSpans.indexOfFirst { chars >= it.first && chars <= it.last + 1 }
+    if (idx >= 0) {
+        val word = wordSpans[idx]
+        val wStart = maxOf(word.first, lineStart)
+        val wEnd = minOf(word.last + 1, lineEndVis)
+        if (wEnd <= wStart) return null
+        val rawFrom = layout.xOn(wStart, visualLine, 0f).coerceIn(lineLeft, lineRight)
+        val rawTo = layout.xOn(wEnd, visualLine, 0f).coerceIn(lineLeft, lineRight)
+        val monotonic = if (rtl) rawTo < rawFrom else rawTo > rawFrom
+        if (!monotonic) return null
+        val frac = ((chars - wStart) / (wEnd - wStart).toFloat()).coerceIn(0f, 1f)
+        return rawFrom + (rawTo - rawFrom) * frac
+    }
+    // Inside whitespace between two words: smoothly glide between previous word end and next word start
+    val prev = wordSpans.lastOrNull { it.last + 1 <= chars && it.last + 1 > lineStart }
+    val next = wordSpans.firstOrNull { it.first >= chars && it.first < lineEndVis }
+    if (prev != null && next != null) {
+        val pEnd = minOf(prev.last + 1, lineEndVis)
+        val nStart = maxOf(next.first, lineStart)
+        if (nStart > pEnd) {
+            val from = layout.xOn(pEnd, visualLine, 0f).coerceIn(lineLeft, lineRight)
+            val to = layout.xOn(nStart, visualLine, 0f).coerceIn(lineLeft, lineRight)
+            val monotonic = if (rtl) to <= from else to >= from
+            if (monotonic) {
+                val frac = ((chars - pEnd) / (nStart - pEnd).toFloat()).coerceIn(0f, 1f)
+                return from + (to - from) * frac
+            }
+        }
+    }
+    return null
+}
+
 private fun horizontalAt(layout: TextLayoutResult, chars: Float, visualLine: Int, spans: List<IntRange>): Float {
     val lineStart = layout.getLineStart(visualLine)
     val lineEndVisible = layout.getLineEnd(visualLine, visibleEnd = true)
@@ -1413,7 +1808,11 @@ private fun ContentDrawScope.sweepTo(
     layout: TextLayoutResult,
     revealedChars: Float,
     spans: List<IntRange>,
+    wordSpans: List<IntRange>,
+    useWordMapping: Boolean,
+    safeWordBoundsOnly: Boolean,
     feather: Boolean,
+    verticalPadPx: Float,
 ) {
     if (revealedChars <= 0f) return
     val textLen = layout.layoutInput.text.length
@@ -1423,18 +1822,36 @@ private fun ContentDrawScope.sweepTo(
     }
     val offset = layout.getLineStart(0).coerceIn(0, (textLen - 1).coerceAtLeast(0))
     val rtl = layout.getParagraphDirection(offset) == ResolvedTextDirection.Rtl
+    val lineCount = layout.lineCount
 
-    for (visualLine in 0 until layout.lineCount) {
+    for (visualLine in 0 until lineCount) {
         val lineStart = layout.getLineStart(visualLine)
         val lineEndAll = layout.getLineEnd(visualLine, visibleEnd = false)
+        val lineEndVis = layout.getLineEnd(visualLine, visibleEnd = true)
         if (revealedChars <= lineStart) return
-
-        val cut = revealedChars < lineEndAll
-        val charPos = if (cut) horizontalAt(layout, revealedChars, visualLine, spans)
-        else if (rtl) layout.getLineLeft(visualLine) else layout.getLineRight(visualLine)
 
         val lineLeft = layout.getLineLeft(visualLine)
         val lineRight = layout.getLineRight(visualLine)
+        val rowWidth = (lineRight - lineLeft).coerceAtLeast(1f)
+        val rowLen = (lineEndAll - lineStart).coerceAtLeast(1).toFloat()
+        val linearProg = ((revealedChars - lineStart) / rowLen).coerceIn(0f, 1f)
+
+        val cut = revealedChars < lineEndAll
+        val charPos = if (!cut) {
+            if (rtl) lineLeft else lineRight
+        } else when {
+            useWordMapping && safeWordBoundsOnly -> {
+                safeWordHorizontalAt(layout, revealedChars, visualLine, lineStart, lineEndVis, lineLeft, lineRight, rtl, wordSpans)
+                    ?: if (rtl) lineRight - rowWidth * linearProg else lineLeft + rowWidth * linearProg
+            }
+            useWordMapping -> {
+                horizontalAt(layout, revealedChars, visualLine, spans)
+            }
+            else -> {
+                if (rtl) lineRight - rowWidth * linearProg else lineLeft + rowWidth * linearProg
+            }
+        }
+
         val safeCharPos = charPos.coerceIn(lineLeft, lineRight)
         val featherPx = if (feather && cut) {
             minOf(WIPE_FEATHER.toPx(), if (rtl) lineRight - safeCharPos else safeCharPos - lineLeft)
@@ -1442,16 +1859,19 @@ private fun ContentDrawScope.sweepTo(
         val lead = if (rtl) (safeCharPos - featherPx).coerceAtLeast(lineLeft)
         else (safeCharPos + featherPx).coerceAtMost(lineRight)
 
-        val (clipLeft, clipRight) = if (rtl) lead to lineRight else lineLeft to lead
+        val (clipLeft, clipRight) = if (rtl) lead - 2f to lineRight + 2f else lineLeft - 2f to lead + 2f
         if (clipLeft >= clipRight) continue
 
-        val top = layout.getLineTop(visualLine)
-        val bottom = layout.getLineBottom(visualLine)
+        val rawTop = layout.getLineTop(visualLine)
+        val rawBot = layout.getLineBottom(visualLine)
+        val top = if (visualLine == 0) rawTop - verticalPadPx else (layout.getLineBottom(visualLine - 1) + rawTop) * 0.5f
+        val bottom = if (visualLine == lineCount - 1) rawBot + verticalPadPx else (rawBot + layout.getLineTop(visualLine + 1)) * 0.5f
+
         clipRect(left = clipLeft, top = top, right = clipRight, bottom = bottom) {
             this@sweepTo.drawContent()
         }
         if (featherPx < 0.5f) continue
-        clipRect(top = top, bottom = bottom) {
+        clipRect(left = lineLeft - 2f, top = top, right = lineRight + 2f, bottom = bottom) {
             drawRect(
                 brush = Brush.horizontalGradient(
                     0f to Color.White,
@@ -1475,6 +1895,50 @@ private fun isRtl(text: String): Boolean {
         }
     }
     return rtlCount > ltrCount
+}
+
+/**
+ * Smart vocal-cadence line duration helper:
+ * - Uses exact provider word/syllable end or `sungUntilMs` whenever available.
+ * - For line-synced providers (LRCLIB, KuGou, YouTube Music), scales smoothly by
+ *   character count (~68ms/char + 380ms tail) and clamps cleanly before the next line,
+ *   so short lines never drag over instrumental gaps and long verses never rush.
+ */
+internal fun estimateLineEndMs(line: LyricLine, nextLineMs: Long?): Long {
+    if (line.hasKnownEnd) return line.endMs.coerceAtLeast(line.timeMs + 450L)
+    val nonSpaceChars = line.text.count { !it.isWhitespace() }.coerceAtLeast(1)
+    val naturalDur = (nonSpaceChars * 68L + 380L).coerceIn(750L, 6_500L)
+    val naturalEnd = line.timeMs + naturalDur
+    val bound = nextLineMs?.takeIf { it > line.timeMs } ?: return naturalEnd
+    return minOf(naturalEnd, (bound - 80L).coerceAtLeast(line.timeMs + 450L))
+}
+
+private val DANGLING_APOSTROPHE_END = Regex("""([A-Za-z])['’`´](?=\s|$|[,.!?;:])""")
+private val STRAY_QUOTES_START = Regex("""(^|\s)['’`´"]+([A-Za-z])""")
+
+/**
+ * Strips messy dangling romanization quotes (e.g. `na'` -> `na`, `'hello` -> `hello`)
+ * while strictly keeping real English contractions (`I'll`, `don't`, `you're`, `can't`).
+ */
+internal fun cleanRomanizedQuotes(text: String): String {
+    if ('\'' !in text && '’' !in text && '`' !in text && '"' !in text && '“' !in text && '”' !in text) return text
+    return text
+        .replace('“', '"')
+        .replace('”', '"')
+        .replace('`', '\'')
+        .replace('´', '\'')
+        .replace(DANGLING_APOSTROPHE_END, "$1")
+        .replace(STRAY_QUOTES_START, "$1$2")
+        .replace(Regex("""\s{2,}"""), " ")
+        .trim()
+}
+
+/** True for Devanagari (Hindi), Gurmukhi (Punjabi), Bengali, Tamil, Telugu, Gujarati, Arabic, etc. */
+private fun hasIndicOrJoiningScript(text: String): Boolean = text.any { ch ->
+    val code = ch.code
+    code in 0x0600..0x06FF || // Arabic
+        code in 0x0750..0x077F ||
+        code in 0x0900..0x0D7F // Devanagari, Bengali, Gurmukhi, Gujarati, Oriya, Tamil, Telugu, Kannada, Malayalam
 }
 
 private fun alignsRight(text: String, alignEnd: Boolean, laneLocked: Boolean): Boolean =

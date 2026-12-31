@@ -194,7 +194,7 @@ object StreamResolver {
                 response.code,
                 response.message,
                 response.headers.toMultimap(),
-                response.body?.string(),
+                response.body.string(),
                 response.request.url.toString(),
             )
         }
@@ -303,6 +303,17 @@ object StreamResolver {
         stream.loudnessDb?.let { loudness[videoId] = it }
         remember(videoId, stream.url)
         return stream.url
+    }
+
+    /**
+     * Resolves an AAC/M4A stream specifically for MP4 clip muxing (e.g. Lyric Share Video),
+     * keeping zero-reencode passthrough possible inside Android's `MediaMuxer`.
+     */
+    suspend fun resolveM4aForClip(videoId: String): Stream? {
+        init
+        return runCatching {
+            innerTubeXStreamAllowingUploads(videoId, maxKbps = 192, requireM4a = true)
+        }.getOrNull()
     }
 
     /** Per-track loudness, read once and kept for as long as the process runs. */
@@ -1051,26 +1062,110 @@ object StreamResolver {
      * decide which player script to fetch — and it changes on the order of days,
      * against a first parse that costs seconds.
      */
-    suspend fun signatureTimestamp(videoId: String): Int? {
-        cachedSignatureTimestamp?.let { return it }
-        // NewPipe fetches the player script through the downloader [init]
-        // installs. Every other caller has already been through [resolve] or
-        // [downloadStream] by the time it gets here, which hid that this one
-        // never touched it. With Direct Source Stream a track plays from an
-        // addon and YouTube is never resolved at all, so the parse failed
-        // with no downloader, the tracker never got a timestamp, and no play
-        // reached the account's history.
+    suspend fun signatureTimestamp(videoId: String, forceRefresh: Boolean = false): Int? {
+        val now = System.currentTimeMillis()
+        if (!forceRefresh) {
+            val cached = cachedSignatureTimestamp
+            if (cached != null && now - cachedSignatureTimestampAtMs < STS_CACHE_TTL_MS) {
+                return cached
+            }
+        }
+        // 1) Direct live extraction from YouTube's tiny iframe_api -> player base.js (works even
+        //    when NewPipe's embedded watch page fetch fails for YouTube Music tracks).
+        val direct = fetchLiveSignatureTimestamp(videoId)
+        if (direct != null) {
+            cachedSignatureTimestamp = direct
+            cachedSignatureTimestampAtMs = now
+            TrackLog.d(TAG, "live signatureTimestamp=$direct")
+            return direct
+        }
+        // 2) Fallback to NewPipe's JS player manager.
         init
         return runCatching {
             jsPlayerManager { YoutubeJavaScriptPlayerManager.getSignatureTimestamp(videoId) }
         }
             .onFailure { TrackLog.w(TAG, "no signature timestamp: ${it.message}") }
             .getOrNull()
-            ?.also { cachedSignatureTimestamp = it }
+            ?.also {
+                cachedSignatureTimestamp = it
+                cachedSignatureTimestampAtMs = now
+            }
+    }
+
+    fun invalidateSignatureTimestamp() {
+        cachedSignatureTimestamp = null
+        cachedSignatureTimestampAtMs = 0L
+    }
+
+    private suspend fun fetchLiveSignatureTimestamp(videoId: String): Int? =
+        withContext(Dispatchers.IO) {
+            val fromIframe = runCatching { fetchPlayerJsUrlFromIframeApi() }.getOrNull()
+            if (fromIframe != null) {
+                fetchStsFromPlayerJs(fromIframe)?.let { return@withContext it }
+            }
+            val fromWatch = runCatching { fetchPlayerJsUrlFromWatchPage(videoId) }.getOrNull()
+            if (fromWatch != null && fromWatch != fromIframe) {
+                fetchStsFromPlayerJs(fromWatch)?.let { return@withContext it }
+            }
+            null
+        }
+
+    private fun fetchStsFromPlayerJs(playerJsUrl: String): Int? =
+        runCatching {
+            val jsReq = okhttp3.Request.Builder()
+                .url(playerJsUrl)
+                .header("User-Agent", WEB_UA)
+                .build()
+            val jsBody = Http.transportClient.newCall(jsReq).execute().use { resp ->
+                if (!resp.isSuccessful) return@runCatching null
+                resp.body.string()
+            }
+            STS_REGEX.find(jsBody)?.groupValues?.getOrNull(1)?.toIntOrNull()
+                ?: STS_FALLBACK_REGEX.find(jsBody)?.groupValues?.getOrNull(1)?.toIntOrNull()
+        }.onFailure {
+            TrackLog.w(TAG, "direct signatureTimestamp fetch failed for $playerJsUrl: ${it.message}")
+        }.getOrNull()
+
+    private fun fetchPlayerJsUrlFromIframeApi(): String? {
+        val req = okhttp3.Request.Builder()
+            .url("https://www.youtube.com/iframe_api")
+            .header("User-Agent", WEB_UA)
+            .build()
+        val body = Http.transportClient.newCall(req).execute().use { resp ->
+            if (!resp.isSuccessful) return null
+            resp.body.string()
+        }
+        val hash = PLAYER_HASH_REGEX.find(body)?.groupValues?.getOrNull(1) ?: return null
+        return "https://www.youtube.com/s/player/$hash/player_ias.vflset/en_US/base.js"
+    }
+
+    private fun fetchPlayerJsUrlFromWatchPage(videoId: String): String? {
+        val req = okhttp3.Request.Builder()
+            .url("https://music.youtube.com/watch?v=$videoId")
+            .header("User-Agent", WEB_UA)
+            .build()
+        val body = Http.transportClient.newCall(req).execute().use { resp ->
+            if (!resp.isSuccessful) return null
+            resp.body.string()
+        }
+        val path = JS_URL_REGEX.find(body)?.groupValues?.getOrNull(1)
+            ?.replace("\\/", "/") ?: return null
+        return if (path.startsWith("http")) path else "https://music.youtube.com$path"
     }
 
     @Volatile
     private var cachedSignatureTimestamp: Int? = null
+
+    @Volatile
+    private var cachedSignatureTimestampAtMs: Long = 0L
+
+    private const val STS_CACHE_TTL_MS = 6L * 60 * 60 * 1000L
+    private const val WEB_UA =
+        "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"
+    private val PLAYER_HASH_REGEX = Regex("""/s/player/([0-9a-fA-F]{6,16})/""")
+    private val JS_URL_REGEX = Regex(""""jsUrl"\s*:\s*"([^"]*?/base\.js[^"]*)"""")
+    private val STS_REGEX = Regex("""signatureTimestamp\s*:\s*(\d{4,6})""")
+    private val STS_FALLBACK_REGEX = Regex(""""STS"\s*:\s*(\d{4,6})""")
 
     // ---- Validation ---------------------------------------------------------
 
@@ -1137,7 +1232,7 @@ object StreamResolver {
                     // exactly the shaping this whole path exists to sidestep.
                     // Insisting on the bytes is the point: a trickle that
                     // yields its first byte and stalls is a failure too.
-                    response.body?.source()?.request(PROBE_READ_BYTES) != true -> Probe.UNREACHABLE
+                    response.body.source().request(PROBE_READ_BYTES) != true -> Probe.UNREACHABLE
                     else -> Probe.OK
                 }
                 if (verdict != Probe.OK) {
